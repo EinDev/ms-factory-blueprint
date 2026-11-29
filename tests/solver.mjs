@@ -74,6 +74,33 @@ check(R.lock, 'locked recipe kept');
 await pg.click('#winM');
 await pg.click('#slvB');
 check(await pg.isVisible('#slvW'), 'solver window opens from Windows');
+// research checkboxes: all off by default (base Assembler / Refinery, Mk1 belts)
+const ups = await pg.evaluate(() => [...document.querySelectorAll('#slvUp input')].map(i => i.id + '=' + i.checked));
+check(ups.length === 8 && ups.every(u => /=false$/.test(u)), 'research checkboxes, all off by default: ' + ups.join(' '));
+const base = await pg.evaluate(() => {
+  const crs = R => [...new Set(Object.values(R.plan.nodes).filter(n => n.rec).map(n => n.crafter))];
+  window.__slv.setItem('ITEM_ReinforcedPlates'); $('slvRate').value = 30; window.__slv.run();
+  const R1 = window.__slv.S.last, sum1 = document.querySelector('#slvOut .slvSum').textContent;
+  window.__slv.setItem('ITEM_TitaniumPlates'); $('slvRate').value = 60; $('slvMode').value = 'efficiency'; window.__slv.run();
+  const R2 = window.__slv.S.last;
+  window.__slv.setItem('ITEM_EncodedSimulationMatrix'); $('slvRate').value = 1; $('slvMode').value = 'space'; window.__slv.run();
+  const warn = [...document.querySelectorAll('#slvOut .warnline')].map(d => d.textContent).join(' | ');
+  $('slvUpL3').click(); const l2 = $('slvUpL2').checked, mk = window.__slv.S.last.mk;
+  $('slvUpEC').click(); window.__slv.setItem('ITEM_TitaniumPlates'); $('slvRate').value = 60; $('slvMode').value = 'efficiency'; window.__slv.run();
+  const R3 = window.__slv.S.last;
+  return {c1: crs(R1), belt1: /Belt: Mk1/.test(sum1), raw2: R2.rows.filter(n => !n.rec).map(n => n.item), c3: crs(R3), warn, l2, mk};
+});
+check(!base.c1.includes('CRAFT_AdvancedAssembler') && base.belt1, 'nothing ticked: Reinforced Plates without the Advanced Assembler, Mk1 belts (' + base.c1 + ')');
+check(!base.raw2.some(i => /Enriched/.test(i)), 'Enrichment Chamber off: efficiency mode avoids enriched-ore recipes (raw ' + base.raw2 + ')');
+check(base.c3.includes('CRAFT_Enrichment'), 'Enrichment Chamber ticked: efficiency mode uses it (' + base.c3 + ')');
+check(/Needs research you have not ticked: .+\((Supercomputer|Advanced Assembler)/.test(base.warn), 'locked machine named in a warning: ' + base.warn.slice(0, 120));
+check(base.l2 && base.mk === 2, 'Logistics Mk3 ticks Mk2 too, belt tier Mk3');
+await pg.reload(); await pg.waitForFunction(() => window.__fb && window.__slv);
+const kept = await pg.evaluate(() => [$('slvUpL3').checked, $('slvUpEC').checked, $('slvUpAA').checked]);
+check(kept.join() === 'true,true,false', 'ticks remembered after a reload (' + kept + ')');
+// the rest of the UI checks as a fully researched player
+await pg.evaluate(() => {document.querySelectorAll('#slvUp input').forEach(i => {if (!i.checked) i.click()}); $('slvMode').value = 'space'});
+if (!(await pg.isVisible('#slvW'))) await pg.evaluate(() => $('slvB').click());
 await pg.evaluate(g => window.__slv.setItem(g), R.goal);
 await pg.fill('#slvRate', '10'); await pg.dispatchEvent('#slvRate', 'change');
 await pg.selectOption('#slvMode', 'resources');

@@ -3,7 +3,8 @@ const plnR2=v=>Math.round(v*100)/100,plnNm=id=>(ITEMS[id]||{}).n||String(id).rep
 // fp (2nd arg) drops recipes of crafters with no footprint (Deep Space Observatory): their outputs become raw inputs unless opts.obs (planner tab keeps them).
 // proto off drops the Protomatter chain: RelicSynthesizer recipes and any recipe that consumes Protomatter (Enrichment ores).
 const PLN_PROTO_CR="CRAFT_RelicSynthesizer",PLN_PROTO_IT="ITEM_Protomatter";
-const plnBy=(proto,fp)=>{const m=new Map();Object.keys(RECS).forEach(c=>{if(fp&&!plnCb(c))return;RECS[c].forEach(r=>{if(!proto&&(c===PLN_PROTO_CR||r.i.some(([x])=>x===PLN_PROTO_IT)))return;const k=r.o[0],l=m.get(k)||[],key=rk(r);if(!l.some(x=>rk(x.r)===key)){l.push({c,r});m.set(k,l)}})});return m};
+const plnBy=(proto,fp,no)=>{const m=new Map();Object.keys(RECS).forEach(c=>{if(fp&&!plnCb(c))return;if(no&&no.includes(c))return;   // no: crafters not unlocked (Solver upgrades)
+  RECS[c].forEach(r=>{if(!proto&&(c===PLN_PROTO_CR||r.i.some(([x])=>x===PLN_PROTO_IT)))return;const k=r.o[0],l=m.get(k)||[],key=rk(r);if(!l.some(x=>rk(x.r)===key)){l.push({c,r});m.set(k,l)}})});return m};
 const plnCb=c=>CATALOG.buildables.find(b=>b.w!=null&&(b.crafters||[]).includes(c));   // footprint unknown (Deep Space Observatory machine) = cannot be planned
 const plnCname=c=>{const b=plnCb(c);return b?lab(def(b.id)):c};
 const plnCico=c=>{const b=plnCb(c),d=b&&def(b.id),u=d&&iurl(d.icon);return u?`<img class="ic plnCic" alt="" title="${esc(lab(d))}" src="${u}">`:""};
@@ -15,7 +16,7 @@ const PLN_ENR=/^ITEM_Enriched\w*Ore$/;
 function plan(item,rate,mk,ovr,pick,opts){const P=planOnce(item,rate,mk,ovr,pick,opts,false);if(!P.cycle)return P;const Q=planOnce(item,rate,mk,ovr,pick,opts,true);return Q.cycle?P:Q}
 function planOnce(item,rate,mk,ovr,pick,opts,avoid){
   ovr=ovr||{};pick=pick||{};opts=opts||{};
-  const by=plnBy(!!opts.proto,!opts.obs),nodes={},edges=[],st={cycle:false},cap=i=>MKS[i][1],ext=new Set(opts.ext||[]);   // opts.ext: items the player already makes elsewhere: no recipe, they stay plain inputs (the final item is never external)
+  const by=plnBy(!!opts.proto,!opts.obs,opts.no),nodes={},edges=[],st={cycle:false},cap=i=>MKS[i][1],ext=new Set(opts.ext||[]);   // opts.ext: items the player already makes elsewhere: no recipe, they stay plain inputs (the final item is never external)
   const find=it=>{const l=by.get(it)||[];return l.find(x=>rk(x.r)===pick[it])||l.find(x=>rkb(x.r)===pick[it])||l.find(x=>x.r.i.some(([y])=>PLN_ENR.test(y))===!!opts.enr)||l[0]||null};
   const ex=(it,rt,stack)=>{
     if(stack.has(it)){st.cycle=true;if(!st.loop){const a=[...stack];st.loop=a.slice(a.indexOf(it)).concat([it])}return}

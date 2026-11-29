@@ -1,6 +1,6 @@
 // Solver (SOLVER_CONCEPT.md): goal item + rate -> best recipe picks for an optimisation mode, on top of plan() (planner.js). Pure part first (no DOM), UI below.
 // mode: "space" (fewest station block area), "resources" (fewest machines, then input lines / belts), "efficiency" (best output per machine, prefers enriched ores, top belt).
-// opts: {ext:[items made elsewhere, no rate = all of it], extRates:{item:rate available}, proto, enr, obs, lock:{item:recipeKey the user fixed}}.
+// opts: {ext:[items made elsewhere, no rate = all of it], extRates:{item:rate available}, proto, enr, obs, lock:{item:recipeKey the user fixed}, no:[crafters not unlocked]}.
 // mk = the highest belt tier the player has (0..2): space keeps it, resources uses the lowest tier <= mk that carries every flow on one belt, efficiency uses mk.
 const SLV_BS=[{id:"14x14",W:14,H:14,u:1,blk:"BPO_Station_01"},{id:"14x30",W:14,H:30,u:2,blk:"BPO_Station_2x1"},{id:"30x30",W:30,H:30,u:4,blk:"BPO_Station_02"}];   // u = area in 1x1 blocks
 const SLV_EXH=8,SLV_EXH_MAX=4096;   // exhaustive search up to 8 choice nodes and 4096 combinations, else greedy per node + coordinate descent
@@ -17,7 +17,7 @@ const slvCap=i=>MKS[i][1];
 // plan + existing capacity: items with a rate in extRates are raw in the main plan, their missing part (demand - available) is planned on its own and merged; repeated until the deficits settle
 function slvPlan(item,rate,mk,pick,opts){
   opts=opts||{};const er=opts.extRates||{},rated=Object.keys(er).filter(k=>er[k]>0&&k!==item),ext=new Set([...(opts.ext||[]).filter(k=>k!==item),...rated]);
-  const po={proto:!!opts.proto,enr:!!opts.enr,obs:!!opts.obs,ext:[...ext]},have=er[item]>0?er[item]:0,main=Math.max(0,rate-have);
+  const po={proto:!!opts.proto,enr:!!opts.enr,obs:!!opts.obs,ext:[...ext],no:opts.no},have=er[item]>0?er[item]:0,main=Math.max(0,rate-have);
   const parts=[{root:item,P:main>0?plan(item,main,mk,{},pick,po):{nodes:{},edges:[],cycle:false}}];
   let def={};
   for(let k=0;k<8;k++){
@@ -52,15 +52,15 @@ function slvStats(P){
 // spec score: lower = better for space (block area) and resources (machines); higher = better for efficiency (items/min per machine)
 function solverScore(P,mode,mk){const s=slvStats(P);return mode==="space"?s.area:mode==="resources"?s.machines:s.eff}
 // full ordering used by the search (lexicographic, lower wins): the spec score first, then the mode's tie-breaks
-function slvKey(P,mode){const s=slvStats(P),c=P.cycle?1:0;
+function slvKey(P,mode,lk){const s=slvStats(P),c=(P.cycle?1:0)+(lk?Object.values(P.nodes).filter(n=>!n.rec&&lk.has(n.item)).reduce((a,n)=>a+1+n.rate/1e6,0):0);   // lk: items only a locked machine makes (would come from containers): avoided first
   if(mode==="space")return [c,s.area,s.blocks,s.crafted,s.machines,s.belts];
   if(mode==="resources")return [c,s.machines,s.spec,s.lines,s.belts,s.frac];
   return [c,-s.eff,s.frac,-s.spec,s.machines,s.belts];
 }
 const slvLess=(a,b)=>{for(let i=0;i<a.length;i++){if(a[i]<b[i]-1e-9)return true;if(a[i]>b[i]+1e-9)return false}return false};
 function solverPickRecipes(item,rate,mk,mode,opts){
-  opts=opts||{};const lock=opts.lock||{},by=plnBy(!!opts.proto,!opts.obs),memo=new Map();let evals=0;
-  const ev=pick=>{const key=JSON.stringify(Object.keys(pick).sort().map(k=>[k,pick[k]]));let r=memo.get(key);if(!r){evals++;const P=slvPlan(item,rate,mk,pick,opts);r={P,k:slvKey(P,mode)};memo.set(key,r)}return r};
+  opts=opts||{};const lock=opts.lock||{},by=plnBy(!!opts.proto,!opts.obs,opts.no),all0=opts.no&&opts.no.length?plnBy(!!opts.proto,!opts.obs):by,lk=new Set([...all0.keys()].filter(k=>!by.get(k))),memo=new Map();let evals=0;
+  const ev=pick=>{const key=JSON.stringify(Object.keys(pick).sort().map(k=>[k,pick[k]]));let r=memo.get(key);if(!r){evals++;const P=slvPlan(item,rate,mk,pick,opts);r={P,k:slvKey(P,mode,lk)};memo.set(key,r)}return r};
   const alts=it=>(by.get(it)||[]).map(x=>rk(x.r));
   const choices=P=>Object.values(P.nodes).filter(n=>n.rec&&n.made>0&&!(n.item in lock)&&alts(n.item).length>1).map(n=>n.item);
   let pick={...lock},best=ev(pick);
@@ -93,7 +93,14 @@ function solverRun(item,rate,mk,mode,opts){
 if(typeof document!=="undefined"&&document.getElementById("slvW")){
   const SLV={ext:[],lock:{},last:null};
   const slvModeNm={space:"Minimal Space",resources:"Minimal Building Resources",efficiency:"Most Output Efficiency"};
-  const slvItems=()=>[...plnBy($("slvProto").checked).keys()].filter(k=>ITEMS[k]).sort((a,b)=>plnNm(a).localeCompare(plnNm(b)));
+  // upgrades: off until the player ticks them (assume nothing past the base tier). Advanced Assembler = its recipes; Logistics Mk2/Mk3 = belt, splitter and underground tier
+  // research: every machine past the base Assembler / Refinery and the belt tiers are off until ticked (assume nothing is unlocked); remembered in this browser
+  const SLV_UP=[["AA","CRAFT_AdvancedAssembler","Advanced Assembler"],["EC","CRAFT_Enrichment","Enrichment Chamber"],["GC","CRAFT_GrowthChamber","Growth Chamber"],["SC","CRAFT_Supercomputer","Supercomputer"],["RS","CRAFT_RelicSynthesizer","Relic Synthesizer"],["AR","CRAFT_Armoury","Armoury"],["L2",null,"Logistics Mk2"],["L3",null,"Logistics Mk3"]];
+  $("slvUp").insertAdjacentHTML("beforeend",SLV_UP.map(([k,c,l])=>`<label class="chk" title="${c?esc(l)+" (off: its recipes are not used)":esc(l)+": conveyor belt, splitter and underground belt"}"><input type="checkbox" id="slvUp${k}"> ${esc(l)}</label>`).join(""));
+  const SLV_UPK="msfb.slvUp",slvNo=()=>SLV_UP.filter(([k,c])=>c&&!$("slvUp"+k).checked).map(u=>u[1]),slvMkMax=()=>$("slvUpL3").checked?2:$("slvUpL2").checked?1:0;
+  try{const u=JSON.parse(localStorage.getItem(SLV_UPK)||"{}");SLV_UP.forEach(([k])=>{$("slvUp"+k).checked=!!u["slvUp"+k]})}catch(e){}
+  const slvUpSave=()=>{try{localStorage.setItem(SLV_UPK,JSON.stringify(Object.fromEntries(SLV_UP.map(([k])=>["slvUp"+k,$("slvUp"+k).checked]))))}catch(e){}};
+  const slvItems=()=>[...plnBy($("slvProto").checked,false,slvNo()).keys()].filter(k=>ITEMS[k]).sort((a,b)=>plnNm(a).localeCompare(plnNm(b)));
   const slvBtn=(b,v)=>{b.innerHTML=(v&&iurl(v)?'<img class="ic" alt="" src="'+iurl(v)+'">':'<span class="ic"></span>')+"<span>"+esc(v?plnNm(v):"(none)")+'</span><span class="ar" aria-hidden="true">▾</span>'};
   const slvOpts=()=>{const ext=[],er={};SLV.ext.forEach(x=>{if(!x.item)return;if(x.rate>0)er[x.item]=(er[x.item]||0)+x.rate;else ext.push(x.item)});
     return $("slvExtOn").checked?{ext,extRates:er}:{ext:[],extRates:{}}};
@@ -112,9 +119,9 @@ if(typeof document!=="undefined"&&document.getElementById("slvW")){
   function slvRun(){
     const it=$("slvItem").value,rate=+$("slvRate").value||0,O=$("slvOut");
     if(!it||!(rate>0)){O.innerHTML='<div class="sub">Pick a goal item and a rate above 0.</div>';SLV.last=null;return}
-    const mode=$("slvMode").value,mk=+$("slvMk").value,o=slvOpts();
-    const R=solverRun(it,rate,mk,mode,{...o,proto:$("slvProto").checked,enr:$("slvEnr").checked,obs:false,lock:SLV.lock});SLV.last=R;
-    const BY=plnBy($("slvProto").checked,true),cr=R.rows.filter(n=>n.rec),alt=cr.filter(n=>n.alts>1).length,nd=cr.filter(n=>!n.isDef).length;
+    const mode=$("slvMode").value,mk=slvMkMax(),o=slvOpts();
+    const R=solverRun(it,rate,mk,mode,{...o,proto:$("slvProto").checked,enr:$("slvEnr").checked,obs:false,lock:SLV.lock,no:slvNo()});SLV.last=R;
+    const BY=plnBy($("slvProto").checked,true,slvNo()),ALL=plnBy($("slvProto").checked,true),cr=R.rows.filter(n=>n.rec),alt=cr.filter(n=>n.alts>1).length,nd=cr.filter(n=>!n.isDef).length;
     const order=R.rows.slice().sort((a,b)=>(a.item===it?-1:b.item===it?1:0)||(!!b.rec-!!a.rec)||b.rate-a.rate);
     const row=n=>{const sel=n.rec&&n.alts>1?`<select class="slvAlt" data-item="${esc(n.item)}" aria-label="Recipe for ${esc(plnNm(n.item))}">${(BY.get(n.item)||[]).map(x=>`<option value="${esc(rk(x.r))}"${rk(x.r)===rk(n.rec)?" selected":""}>${esc(plnCname(x.c))}: ${x.r.i.map(([y,q])=>q+" "+plnNm(y)).join(" + ")} -&gt; ${x.r.o[1]} (${secs(x.r.t)} s)</option>`).join("")}</select>`:(n.rec?"1":"");
       const ex=n.ext>1e-9?` <span class="sub">(${plnR2(n.ext)} existing)</span>`:"";
@@ -123,14 +130,16 @@ if(typeof document!=="undefined"&&document.getElementById("slvW")){
     O.innerHTML=`<div class="slvSum"><div><b>Goal:</b> ${esc(plnNm(it))} &times; ${plnR2(rate)}/min &middot; <b>Mode:</b> ${slvModeNm[mode]} &middot; <b>Belt:</b> ${MKS[R.mk][0]}${R.mk!==R.mkIn?" (lowest tier that carries every flow)":""}</div>`
       +`<div>Estimated station blocks: <b>${s.blocks}</b> <span class="sub">(area ${s.area} &times; 1x1)</span></div><div>Total machines: <b>${s.machines}</b></div>`
       +`<div>Recipe choices: <b>${cr.length}</b> items (${alt} with alternatives, ${nd} non-default)</div><div class="sub">Score: ${score} &middot; ${R.evals} plans compared</div>`
-      +(R.cycle?'<div class="warnline">Recipe loop: figures approximate.</div>':"")+slvMinerHtml(R)+`</div>`
+      +(R.cycle?'<div class="warnline">Recipe loop: figures approximate.</div>':"")+slvMinerHtml(R)
+      +((l=>l.length?`<div class="warnline">Needs research you have not ticked: ${l.map(n=>esc(plnNm(n.item))+" ("+[...new Set(ALL.get(n.item).map(x=>plnCname(x.c)))].map(esc).join(" / ")+")").join(", ")}. Supplied from containers when placed.</div>`:"")(R.rows.filter(n=>!n.rec&&!n.ext&&ALL.get(n.item)&&!BY.get(n.item))))+`</div>`
       +`<div class="slvTW"><table class="slvT"><thead><tr><th>Item</th><th>Rate/min</th><th>Machines</th><th>Crafter</th><th>Blocks</th><th>Alts</th></tr></thead><tbody>${order.map(row).join("")}</tbody></table></div>`;
   }
-  const slvItemSet=id=>{$("slvItem").value=id;slvBtn($("slvItemB"),id);SLV.lock={};const P=id&&plan(id,1,+$("slvMk").value,{},{},{proto:$("slvProto").checked,enr:$("slvEnr").checked});const m=P&&P.nodes[id]&&P.nodes[id].pmach;if(m)$("slvRate").value=Math.max(1,Math.floor(m*100+1e-9)/100);slvRun()};
+  const slvItemSet=id=>{$("slvItem").value=id;slvBtn($("slvItemB"),id);SLV.lock={};const P=id&&plan(id,1,slvMkMax(),{},{},{proto:$("slvProto").checked,enr:$("slvEnr").checked,no:slvNo()});const m=P&&P.nodes[id]&&P.nodes[id].pmach;if(m)$("slvRate").value=Math.max(1,Math.floor(m*100+1e-9)/100);slvRun()};
   slvBtn($("slvItemB"),"");
   $("slvItemB").onclick=()=>inlinePick($("slvItemB"),slvItems(),id=>{slvItemSet(id);$("slvItemB").focus()},"(none)");
   $("slvRate").oninput=$("slvRate").onchange=slvRun;
-  ["slvMode","slvMk","slvEnr"].forEach(i=>$(i).onchange=slvRun);
+  ["slvMode","slvEnr"].forEach(i=>$(i).onchange=slvRun);
+  SLV_UP.forEach(([k])=>{const i="slvUp"+k;$(i).onchange=()=>{if(i==="slvUpL3"&&$(i).checked)$("slvUpL2").checked=true;if(i==="slvUpL2"&&!$(i).checked)$("slvUpL3").checked=false;if(!/L\d/.test(k))SLV.lock={};slvUpSave();slvRun()}});   // Mk3 implies Mk2
   $("slvProto").onchange=()=>{if(!$("slvProto").checked)SLV.lock={};slvRun()};
   $("slvExtOn").onchange=()=>{slvExtDraw();slvRun()};
   $("slvExtAdd").onclick=()=>{SLV.ext.push({item:"",rate:null});slvExtDraw();const b=$("slvExtL").querySelector(".slvExtR:last-child .slvExtI");if(b)b.click()};
