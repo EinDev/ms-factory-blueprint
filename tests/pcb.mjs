@@ -23,7 +23,7 @@ const setup = (gw, gh, extra) => pg.evaluate(([gw, gh, extra]) => {
   S.blocks = []; uid = 1; layer = 0; sel = new Set();
   const cls = CATALOG.blocks.find(b => b.name === 'BPO_Station_02').class;
   for (let i = 0; i < gw; i++) for (let j = 0; j < gh; j++) S.blocks.push({id: uid++, cls, x: i * 2, y: j * 2, h: 0, rot: 0, pid: 0});
-  (extra || []).forEach(b => S.blocks.push({id: uid++, h: 0, rot: 0, pid: 0, ...b}));
+  (extra || []).forEach(b => {const o = {id: uid++, h: 0, rot: 0, pid: 0, ...b}; if (b.name) {o.cls = CATALOG.blocks.find(q => q.name === b.name).class; delete o.name} S.blocks.push(o)});
   all(); return S.blocks.length;
 }, [gw, gh, extra || null]);
 
@@ -48,7 +48,7 @@ const run = (item, rate, mode, opts) => pg.evaluate(([item, rate, mode, opts]) =
   let s0 = {}; for (let s = 0; s < opts.warm + opts.win; s++) {simAdvance(1, 1); if (s === opts.warm - 1) s0 = stock()}
   const s1 = stock(), got = {}; Object.keys(want).forEach(k => {got[k] = Math.round(((s1[k] || 0) - (s0[k] || 0)) * 60 / opts.win * 100) / 100});
   smSet(false);
-  return {stat: P.stat, kept, bad, dangling, inSel, want, got, added: add.length, ms: P.stat.ms};
+  return {stat: P.stat, kept, bad, dangling, inSel, want, got, added: add.length, ms: P.stat.ms, warn: P.warn, assign: P.assign, rs: S.blocks.filter(b => rsOk(b.cls)).map(b => b.rs || ''), boxes: add.filter(b => b.ct).map(b => b.ct.map(c => c.item).join('') || 'sink')};
 }, [item, rate, mode, opts]);
 
 const CASES = [
@@ -70,6 +70,30 @@ for (const [label, item, rate, mode, gw, gh] of CASES) {
   check(ok, label + ': simulation delivers ' + JSON.stringify(r.got) + ' of ' + JSON.stringify(Object.fromEntries(Object.entries(r.want).map(([k, v]) => [k, Math.round(v * 100) / 100]))));
 }
 
+if (!flt || flt.test('miners')) {
+  // A: bay set to nickel ore (kept), an unset bay (gets titanium ore), a bay set to silica (not needed: never switched, never used)
+  const bay = (x, y, rot, rs) => ({name: 'BPO_MiningDroneBayBlock', x, y, rot, ...(rs ? {rs} : {})});
+  await setup(3, 3, [bay(6, 0, 0, 'nickelore'), bay(6, 2, 0, null), bay(-1, 0, 2, 'silica')]);
+  let r = await run('ITEM_Capacitor', 30, 'resources', {warm: 1200, win: 600});
+  if (r.why) check(false, 'miners A: ' + r.why); else {
+    console.log('   miners A ' + JSON.stringify({stat: r.stat, assign: r.assign, rs: r.rs, boxes: r.boxes, warn: r.warn, got: r.got}));
+    check(r.stat.miners === 2 && JSON.stringify(r.rs) === JSON.stringify(['nickelore', 'titaniumore', 'silica']), 'miners A: nickel bay kept, unset bay set to titanium ore, silica bay untouched (' + r.rs + ')');
+    check(r.boxes.every(b => b === 'sink') && !r.warn, 'miners A: no ore containers, no warning (' + r.boxes + ')');
+    check(r.got.ITEM_Capacitor >= 30 * 0.95 && r.bad === 0, 'miners A: delivers ' + r.got.ITEM_Capacitor + ' from the miners');
+  }
+  // B: no free miner for titanium ore (only nickel + silica bays): warning, containers for the rest, assignments unchanged
+  await setup(3, 3, [bay(6, 0, 0, 'nickelore'), bay(-1, 0, 2, 'silica')]);
+  r = await run('ITEM_Capacitor', 30, 'resources', {warm: 1200, win: 600});
+  if (r.why) check(false, 'miners B: ' + r.why); else {
+    check(/Not enough miners: Titanium Ore 0 of 30\/min/.test(r.warn || ''), 'miners B: warning (' + r.warn + ')');
+    check(JSON.stringify(r.rs) === JSON.stringify(['nickelore', 'silica']) && r.boxes.includes('ITEM_TitaniumOre') && !r.boxes.includes('ITEM_NickelOre'), 'miners B: assignments unchanged, titanium ore from a container (' + r.boxes + ')');
+    check(r.got.ITEM_Capacitor >= 30 * 0.95, 'miners B: still delivers ' + r.got.ITEM_Capacitor);
+  }
+  // Solver summary shows the warning before placing
+  const w = await pg.evaluate(() => {S.blocks = S.blocks.filter(b => !isM(b)); all(); $('slvW').hidden = false; window.__slv.setItem('ITEM_Capacitor'); $('slvRate').value = 30; window.__slv.run(); return [...document.querySelectorAll('#slvOut .slvSum div')].map(d => d.textContent).filter(t => /iner/.test(t)).join(' | ')});
+  check(/Miners on this level: 1 of 2/.test(w) && /Not enough miners/.test(w), 'Solver summary: miners line + warning (' + w + ')');
+  await pg.evaluate(() => {$('slvW').hidden = true});
+}
 if (!flt || flt.test('existing')) {
   // existing factory in the middle block: an Assembler with a live port and a belt; the new factory must route around and never link to them
   await setup(3, 3, [{cls: 'DAT_Assembler', x: 40, y: 40, rec: null}, {cls: 'DAT_ConveyorBelt2', x: 45, y: 42, rot: 0}, {cls: 'DAT_ConveyorBelt2', x: 46, y: 42, rot: 0}]);

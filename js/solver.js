@@ -104,6 +104,11 @@ if(typeof document!=="undefined"&&document.getElementById("slvW")){
     L.querySelectorAll(".slvExtN").forEach(e=>{e.onchange=()=>{const v=+e.value;SLV.ext[+e.dataset.i].rate=v>0?v:null;slvRun()}});
     L.querySelectorAll(".slvExtX").forEach(b=>{b.onclick=()=>{SLV.ext.splice(+b.dataset.i,1);slvExtDraw();slvRun()}});
   }
+  // miners on this level for the raw ores: drone bays with that ore set (kept) or with no ore set (would be assigned); warning when they fall short
+  function slvMinerHtml(R){if(typeof pcbBays!=="function")return"";const B=pcbBays(layer,null),M=pcbMiners(R,B,R.mk),ores=Object.values(R.plan.nodes).filter(n=>RSL.includes(n.item.slice(5).toLowerCase())&&n.item!==R.item&&n.rate>1e-6);
+    if(!ores.length)return"";const a=M.alloc.filter(x=>!x.assign).length,u=M.alloc.filter(x=>x.assign).length;
+    return `<div>Miners on this level: <b>${M.alloc.length}</b> of ${B.length} free drone bay${B.length===1?"":"s"} used${M.alloc.length?" ("+a+" already mining it"+(u?", "+u+" unset, would be set":"")+")":""}</div>`
+      +(M.short.length?`<div class="warnline">${esc(pcbShortTxt(M.short))}</div>`:"")}
   function slvRun(){
     const it=$("slvItem").value,rate=+$("slvRate").value||0,O=$("slvOut");
     if(!it||!(rate>0)){O.innerHTML='<div class="sub">Pick a goal item and a rate above 0.</div>';SLV.last=null;return}
@@ -118,7 +123,7 @@ if(typeof document!=="undefined"&&document.getElementById("slvW")){
     O.innerHTML=`<div class="slvSum"><div><b>Goal:</b> ${esc(plnNm(it))} &times; ${plnR2(rate)}/min &middot; <b>Mode:</b> ${slvModeNm[mode]} &middot; <b>Belt:</b> ${MKS[R.mk][0]}${R.mk!==R.mkIn?" (lowest tier that carries every flow)":""}</div>`
       +`<div>Estimated station blocks: <b>${s.blocks}</b> <span class="sub">(area ${s.area} &times; 1x1)</span></div><div>Total machines: <b>${s.machines}</b></div>`
       +`<div>Recipe choices: <b>${cr.length}</b> items (${alt} with alternatives, ${nd} non-default)</div><div class="sub">Score: ${score} &middot; ${R.evals} plans compared</div>`
-      +(R.cycle?'<div class="warnline">Recipe loop: figures approximate.</div>':"")+`</div>`
+      +(R.cycle?'<div class="warnline">Recipe loop: figures approximate.</div>':"")+slvMinerHtml(R)+`</div>`
       +`<div class="slvTW"><table class="slvT"><thead><tr><th>Item</th><th>Rate/min</th><th>Machines</th><th>Crafter</th><th>Blocks</th><th>Alts</th></tr></thead><tbody>${order.map(row).join("")}</tbody></table></div>`;
   }
   const slvItemSet=id=>{$("slvItem").value=id;slvBtn($("slvItemB"),id);SLV.lock={};const P=id&&plan(id,1,+$("slvMk").value,{},{},{proto:$("slvProto").checked,enr:$("slvEnr").checked});const m=P&&P.nodes[id]&&P.nodes[id].pmach;if(m)$("slvRate").value=Math.max(1,Math.floor(m*100+1e-9)/100);slvRun()};
@@ -143,12 +148,12 @@ if(typeof document!=="undefined"&&document.getElementById("slvW")){
     const only=[...sel].map(id=>S.blocks.find(b=>b.id===id)).filter(b=>b&&!isM(b)&&b.h===layer);
     M.textContent="Placing…";SLV.seed=(SLV.seed||0)+1;
     setTimeout(()=>{let P;try{P=pcbRun(R,layer,R.mk,{only:only.length?only:null,seed:SLV.seed})}catch(e){console.error(e);P={ok:false,why:"internal error: "+e.message}}
-      if(!P.ok){M.textContent=P.why;toast(P.why);return}
+      if(!P.ok){M.textContent=P.why+(P.warn?" ⚠ "+P.warn:"");toast(P.why);return}
       const A=pcbApply(P,layer);if(!A.ok){M.textContent=A.why;toast(A.why);return}
-      const s=P.stat,t=s.machines+" machines, "+s.containers+" containers, "+s.belts+" belts, "+s.splitters+" splitters, "+s.ug+" underground pieces in "+s.blocks+" block"+(s.blocks===1?"":"s")+" ("+s.span[0]+"×"+s.span[1]+" cells)"
+      const s=P.stat,t=s.machines+" machines, "+(s.miners?s.miners+" miner"+(s.miners>1?"s":"")+(P.assign.length?" ("+P.assign.length+" newly set)":"")+", ":"")+s.containers+" containers, "+s.belts+" belts, "+s.splitters+" splitters, "+s.ug+" underground pieces in "+s.blocks+" block"+(s.blocks===1?"":"s")+" ("+s.span[0]+"×"+s.span[1]+" cells)"
         +(s.seeds?". Growth loop: put the seed items in the "+s.seeds+" seed container"+(s.seeds>1?"s":"")+" (pre-filled in the plan)":"")
         +(P.hand.length?". Hand-crafted in the Armoury: "+P.hand.map(plnNm).join(", ")+" (its ingredients collect in containers)":"")+". Undo removes it.";
-      M.textContent="Placed "+t;toast("Placed "+s.machines+" machines");
+      M.textContent="Placed "+t+(P.warn?" ⚠ "+P.warn:"");toast(P.warn?"Placed, but not enough miners":"Placed "+s.machines+" machines");
       if(document.documentElement.classList.contains("mob"))slvT(true);   // phone: the sheet would cover the result
       if(view!=="F")setView("F");
       const x0=Math.min(...A.ms.map(b=>b.x)),x1=Math.max(...A.ms.map(b=>b.x+dim(b).w)),y0=Math.min(...A.ms.map(b=>b.y)),y1=Math.max(...A.ms.map(b=>b.y+dim(b).h)),c=CELLS.F;
