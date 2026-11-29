@@ -138,6 +138,23 @@ if(typeof document!=="undefined"&&document.getElementById("slvW")){
     if(document.documentElement.classList.contains("mob"))slvT(true);   // phone: one sheet at a time, the planner takes the screen
     if($("pln").hidden)$("plnB").click();else{plnDraw();plnFit()}
     if(Object.keys(slvOpts().extRates).length||slvOpts().ext.length)toast("Copied. The planner has no existing capacity: those items are planned in full there")};
+  // Place in station: pcb.js into the free floor of this level (selected blocks only, if any). Each click is a new layout (seed) and a new copy; Undo removes it.
+  $("slvPlace").onclick=()=>{const R=SLV.last,M=$("slvPlMsg");if(!R){toast("Nothing to place: pick a goal item");return}
+    const only=[...sel].map(id=>S.blocks.find(b=>b.id===id)).filter(b=>b&&!isM(b)&&b.h===layer);
+    M.textContent="Placing…";SLV.seed=(SLV.seed||0)+1;
+    setTimeout(()=>{let P;try{P=pcbRun(R,layer,R.mk,{only:only.length?only:null,seed:SLV.seed})}catch(e){console.error(e);P={ok:false,why:"internal error: "+e.message}}
+      if(!P.ok){M.textContent=P.why;toast(P.why);return}
+      const A=pcbApply(P,layer);if(!A.ok){M.textContent=A.why;toast(A.why);return}
+      const s=P.stat,t=s.machines+" machines, "+s.containers+" containers, "+s.belts+" belts, "+s.splitters+" splitters, "+s.ug+" underground pieces in "+s.blocks+" block"+(s.blocks===1?"":"s")+" ("+s.span[0]+"×"+s.span[1]+" cells)"
+        +(s.seeds?". Growth loop: put the seed items in the "+s.seeds+" seed container"+(s.seeds>1?"s":"")+" (pre-filled in the plan)":"")
+        +(P.hand.length?". Hand-crafted in the Armoury: "+P.hand.map(plnNm).join(", ")+" (its ingredients collect in containers)":"")+". Undo removes it.";
+      M.textContent="Placed "+t;toast("Placed "+s.machines+" machines");
+      if(document.documentElement.classList.contains("mob"))slvT(true);   // phone: the sheet would cover the result
+      if(view!=="F")setView("F");
+      const x0=Math.min(...A.ms.map(b=>b.x)),x1=Math.max(...A.ms.map(b=>b.x+dim(b).w)),y0=Math.min(...A.ms.map(b=>b.y)),y1=Math.max(...A.ms.map(b=>b.y+dim(b).h)),c=CELLS.F;
+      const cr=$("cv").getBoundingClientRect(),wr=$("slvW").hidden?null:$("slvW").getBoundingClientRect(),vw=wr&&wr.left>cr.left+200?Math.min(W,wr.left-cr.left):W;   // centre in the canvas part left of the Solver window
+      V.z=Math.max(.2,Math.min(4,Math.min(vw*.85/((x1-x0)*c),H*.85/((y1-y0)*c))));V.ox=vw/2-(x0+x1)/2*c*V.z;V.oy=H/2-(y0+y1)/2*c*V.z;draw();
+    },20)};
   const slvT=h=>{$("slvW").hidden=h;$("slvB").setAttribute("aria-pressed",!h);if(typeof fmSync==="function")fmSync();if(!h)slvRun()};
   $("slvB").onclick=()=>slvT(!$("slvW").hidden);$("slvWX").onclick=()=>{slvT(true);$("slvB").focus()};
   slvExtDraw();

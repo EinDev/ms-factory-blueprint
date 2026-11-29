@@ -1,0 +1,109 @@
+// PCB placer (js/pcb.js): solver plan placed into EXISTING station blocks, belts routed freely. Checks: simulated output reaches the goal rate,
+// pieces stay on the floor and off existing machines, selected blocks only, not-enough-floor error, Solver "Place in station" button + undo.
+// Run: node tests/pcb.mjs   (PW = playwright module path, CHROME = browser binary; both optional; CASE=<regex on label>)   Exit 1 on FAIL or page error.
+import {createRequire} from 'module';
+import path from 'path';
+import {fileURLToPath, pathToFileURL} from 'url';
+const require = createRequire(import.meta.url);
+const {chromium} = require(process.env.PW || 'playwright');
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const br = await chromium.launch(process.env.CHROME ? {executablePath: process.env.CHROME, headless: true} : {headless: true});
+const pg = await (await br.newContext({viewport: {width: 1400, height: 900}})).newPage();
+const errs = [];
+pg.on('pageerror', e => errs.push(e.message));
+pg.on('console', m => { if (m.type() === 'error') errs.push(m.text()); });
+await pg.goto(pathToFileURL(ROOT + '/index.html').href);
+await pg.waitForFunction(() => window.__fb && typeof pcbRun === 'function' && window.__slv);
+let fails = 0;
+const check = (ok, msg) => { console.log((ok ? 'PASS ' : 'FAIL ') + msg); if (!ok) fails++ };
+const flt = process.env.CASE && new RegExp(process.env.CASE);
+
+// station of gw x gh 2x2 blocks on level 0; optional extra pieces (existing factory)
+const setup = (gw, gh, extra) => pg.evaluate(([gw, gh, extra]) => {
+  S.blocks = []; uid = 1; layer = 0; sel = new Set();
+  const cls = CATALOG.blocks.find(b => b.name === 'BPO_Station_02').class;
+  for (let i = 0; i < gw; i++) for (let j = 0; j < gh; j++) S.blocks.push({id: uid++, cls, x: i * 2, y: j * 2, h: 0, rot: 0, pid: 0});
+  (extra || []).forEach(b => S.blocks.push({id: uid++, h: 0, rot: 0, pid: 0, ...b}));
+  all(); return S.blocks.length;
+}, [gw, gh, extra || null]);
+
+// place + simulate: rate into the goal sinks (or, hand-crafted goal, into the ingredient sinks) over [warm, warm+win] s
+const run = (item, rate, mode, opts) => pg.evaluate(([item, rate, mode, opts]) => {
+  const R = solverRun(item, rate, 1, mode, {}), n0 = S.blocks.length, before = JSON.stringify(S.blocks);
+  const P = pcbRun(R, 0, R.mk, {seed: 3, only: opts.only ? S.blocks.filter(b => opts.only.includes(b.id)) : null});
+  if (!P.ok) return {why: P.why};
+  const A = pcbApply(P, 0); if (!A.ok) return {why: A.why};
+  const add = S.blocks.slice(n0), ids = new Set(add.map(b => b.id));
+  const kept = JSON.stringify(S.blocks.slice(0, n0)) === before;
+  const bad = noBuildWhy(add.map(mItem)).length;
+  // every enabled port of a new machine / container has a belt or splitter on its outer cell (no live port left dangling)
+  const occ = new Map(); S.blocks.filter(b => b.h === 0 && isM(b)).forEach(b => {const d = dim(b); for (let i = 0; i < d.w; i++) for (let j = 0; j < d.h; j++) occ.set((b.x + i) + ',' + (b.y + j), b)});
+  let dangling = 0; add.filter(b => !isBelt(b) && def(b.cls).category !== 'Splitters').forEach(b => portsOf(b).forEach(p => {if (!p.en) return; const t = occ.get((p.x + p.nx) + ',' + (p.y + p.ny)); if (!t || !(isBelt(t) || def(t.cls).category === 'Splitters')) dangling++}));
+  const inSel = opts.only ? add.every(b => {const f = floorAt(0, Math.floor(b.x / FC), Math.floor(b.y / FC)); const g = floorAt(0, Math.floor((b.x + 2) / FC), Math.floor((b.y + 2) / FC)); return (f && opts.only.includes(f.id)) || (g && opts.only.includes(g.id))}) : true;
+  const sinks = add.filter(b => b.ct && !b.ct.length);
+  const want = {};
+  if (P.hand.includes(item)) R.plan.edges.forEach(e => {if (e.to === item) want[e.from] = (want[e.from] || 0) + e.flow}); else want[item] = R.plan.nodes[item].made;
+  smSet(true); simReset();
+  const stock = () => {const o = {}; sinks.forEach(b => {const cn = SIM.C.get(b.id); if (cn) cn.st.forEach((r, k) => {o[k] = (o[k] || 0) + r.n})}); return o};
+  let s0 = {}; for (let s = 0; s < opts.warm + opts.win; s++) {simAdvance(1, 1); if (s === opts.warm - 1) s0 = stock()}
+  const s1 = stock(), got = {}; Object.keys(want).forEach(k => {got[k] = Math.round(((s1[k] || 0) - (s0[k] || 0)) * 60 / opts.win * 100) / 100});
+  smSet(false);
+  return {stat: P.stat, kept, bad, dangling, inSel, want, got, added: add.length, ms: P.stat.ms};
+}, [item, rate, mode, opts]);
+
+const CASES = [
+  ['Capacitor 30 resources', 'ITEM_Capacitor', 30, 'resources', 3, 3],
+  ['Hull Plates 120 space', 'ITEM_HullPlates', 120, 'space', 3, 3],
+  ['Thruster 10 resources', 'ITEM_Thruster', 10, 'resources', 4, 4],
+  ['Enzyme 30 (growth loop, seed)', 'ITEM_Enzyme', 30, 'resources', 3, 3],
+  ['Backpack Mk1 5 (Armoury: hand-crafted)', 'ITEM_BackpackMk1', 5, 'resources', 5, 5],
+];
+for (const [label, item, rate, mode, gw, gh] of CASES) {
+  if (flt && !flt.test(label)) continue;
+  await setup(gw, gh);
+  const r = await run(item, rate, mode, {warm: 1200, win: 1200});
+  if (r.why) { check(false, label + ': ' + r.why); continue }
+  console.log('   ' + label + ' ' + JSON.stringify(r.stat) + ' got ' + JSON.stringify(r.got));
+  check(r.bad === 0 && r.kept, label + ': every piece on free floor, existing blocks untouched');
+  check(r.dangling === 0, label + ': no live port without a belt (' + r.dangling + ')');
+  const ok = Object.keys(r.want).every(k => r.got[k] >= r.want[k] * 0.95);
+  check(ok, label + ': simulation delivers ' + JSON.stringify(r.got) + ' of ' + JSON.stringify(Object.fromEntries(Object.entries(r.want).map(([k, v]) => [k, Math.round(v * 100) / 100]))));
+}
+
+if (!flt || flt.test('existing')) {
+  // existing factory in the middle block: an Assembler with a live port and a belt; the new factory must route around and never link to them
+  await setup(3, 3, [{cls: 'DAT_Assembler', x: 40, y: 40, rec: null}, {cls: 'DAT_ConveyorBelt2', x: 45, y: 42, rot: 0}, {cls: 'DAT_ConveyorBelt2', x: 46, y: 42, rot: 0}]);
+  const r = await run('ITEM_Capacitor', 30, 'resources', {warm: 1200, win: 600});
+  check(!r.why && r.kept && r.bad === 0, 'existing machine + belts kept, nothing overlaps them' + (r.why ? ': ' + r.why : ''));
+  check(!r.why && r.got.ITEM_Capacitor >= 30 * 0.95, 'existing pieces: still delivers ' + (r.got && r.got.ITEM_Capacitor));
+}
+if (!flt || flt.test('selected')) {
+  await setup(3, 3);
+  const r = await run('ITEM_Capacitor', 30, 'resources', {warm: 600, win: 600, only: [5]});
+  check(!r.why && r.inSel, 'only the selected block is used' + (r.why ? ': ' + r.why : ''));
+}
+if (!flt || flt.test('floor')) {
+  await pg.evaluate(() => {S.blocks = [{id: 1, cls: CATALOG.blocks.find(b => b.name === 'BPO_Station_01').class, x: 0, y: 0, h: 0, rot: 0, pid: 0}]; uid = 2; all()});
+  const r = await pg.evaluate(() => pcbRun(solverRun('ITEM_AdvancedCircuits', 10, 1, 'resources', {}), 0, 1, {}));
+  check(!r.ok && /not enough free floor/.test(r.why), 'too little floor: clear message (' + r.why + ')');
+  const e = await pg.evaluate(() => {S.blocks = []; all(); return pcbRun(solverRun('ITEM_Capacitor', 10, 1, 'resources', {}), 0, 1, {})});
+  check(!e.ok && /no station floor/.test(e.why), 'no blocks: clear message');
+}
+if (!flt || flt.test('button')) {
+  await setup(3, 3);
+  await pg.click('#winM'); await pg.click('#slvB');
+  await pg.evaluate(() => window.__slv.setItem('ITEM_Capacitor'));
+  await pg.fill('#slvRate', '30'); await pg.dispatchEvent('#slvRate', 'change');
+  const n0 = await pg.evaluate(() => S.blocks.length);
+  await pg.click('#slvPlace');
+  await pg.waitForFunction(() => /Placed|not|failed|error/i.test(document.getElementById('slvPlMsg').textContent));
+  const u = await pg.evaluate(() => ({msg: $('slvPlMsg').textContent, n: S.blocks.length, view}));
+  check(/^Placed \d+ machines/.test(u.msg) && u.n > n0 && u.view === 'F', 'Place in station button: ' + u.msg.slice(0, 90));
+  await pg.locator('#cv').screenshot({path: ROOT + '/tests/shots/pcb-capacitor.png'});
+  await pg.evaluate(() => undo());
+  check(await pg.evaluate(() => S.blocks.length) === n0, 'one Undo removes the placed factory');
+}
+check(errs.length === 0, 'no page errors' + (errs.length ? ': ' + errs.join(' | ') : ''));
+await br.close();
+console.log(fails ? fails + ' FAILED' : 'ALL PASS');
+process.exit(fails || errs.length ? 1 : 0);

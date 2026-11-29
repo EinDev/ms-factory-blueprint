@@ -34,6 +34,13 @@ await pg.screenshot({path: ROOT + '/tests/shots/solver-mobile.png'});
 await pg.tap('#slvCopy');
 const cp = await pg.evaluate(() => ({solver: !$('slvW').hidden, pln: !$('pln').hidden, item: $('plnItem').value}));
 check(!cp.solver && cp.pln && cp.item === ui.item, 'Copy to Planner: sheet closes, planner shows the goal');
+// Place in station on the phone: sheet closes, factory on the floor
+await pg.evaluate(() => {S.blocks = []; uid = 1; const cls = CATALOG.blocks.find(b => b.name === 'BPO_Station_02').class; for (let i = 0; i < 2; i++) for (let j = 0; j < 2; j++) S.blocks.push({id: uid++, cls, x: i * 2, y: j * 2, h: 0, rot: 0, pid: 0}); all(); $('pln').hidden = true});
+await pg.tap('#mtb [data-s="mTools"]'); await pg.tap('#mTools [data-p="slvB"]');
+await pg.tap('#slvPlace');
+await pg.waitForFunction(() => /Placed|not|failed|error/i.test(document.getElementById('slvPlMsg').textContent));
+const pl = await pg.evaluate(() => ({msg: $('slvPlMsg').textContent, open: !$('slvW').hidden, n: S.blocks.filter(isM).length}));
+check(/^Placed/.test(pl.msg) && !pl.open && pl.n > 0, 'Place in station on the phone: ' + pl.msg.slice(0, 60) + ', sheet closed');
 check(errs.length === 0, 'no page errors' + (errs.length ? ': ' + errs.join(' | ') : ''));
 await br.close();
 console.log(fails ? fails + ' FAILED' : 'ALL PASS');
