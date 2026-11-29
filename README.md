@@ -10,6 +10,7 @@ Browser tool to plan a station factory for **Main Sequence**: a top-down grid of
 - Machines and belts with toggleable ports, belt link overlay, underground length warnings.
 - Splitters: the input side is drawn as a small chevron (not a port); the three output ports (right, front, left, rotating with the machine) are toggleable and exported in the game's byte order. Importing a station block file keeps the block positions as in the file.
 - Recipe selection per machine, items/min rates and belt speed (Mk1-3) checks.
+- Solver (Windows > Solver): goal item + rate, picks the recipes for Minimal Space, Minimal Building Resources or Most Output Efficiency, with machine counts, a station block estimate, existing capacity (items you already make, all or a rate) and Copy to Planner.
 - Live simulation: play/pause, 1x/10x/60x; containers, machines (idle/working/starved/blocked), splitters, balancers, merges and undergrounds.
 - Bottlenecks view: Flow / Blockage colours from the plan or the live simulation.
 - Configurable containers (items, amounts, infinite source), recipe supply vs need, hotbar, autosave in your browser.
@@ -38,6 +39,7 @@ Game data and icons belong to the Main Sequence developers. This is an unofficia
 ## File map
 - `index.html`: markup only (header, panels, dialogs). Loads `css/style.css` and the `js/*.js` scripts.
 - `css/style.css`: all styles.
-- `js/*.js`: classic scripts, global scope (no modules, no IIFE). `<script defer>` in this order: catalog, core, model, sim, draw, input, snippets, palette, inspector, planner, panel, io, simui, panels, autosave, boot. Order matters; boot.js last (sets `window.__fb`, restores autosave, first draw).
+- `js/*.js`: classic scripts, global scope (no modules, no IIFE). `<script defer>` in this order: catalog, core, model, sim, draw, input, snippets, palette, inspector, planner, solver, panel, io, simui, panels, autosave, boot. Order matters; boot.js last (sets `window.__fb`, restores autosave, first draw).
 - `js/catalog.js`: generated `CATALOG` line (icon data URIs). EA data pipeline, in order: `powershell extract/decode_bpo.ps1` (all BuildingBlocks to a temp dir) -> `python -I extract/ea_floors.py <dir>` (floors.json) -> `python -I extract/ea_blocks.py` (shapes_src.json: station blocks, levels) -> `python -I extract/gen_shapes.py` (js/shapes.js) -> `python -I extract/ea_catalog.py` (recipes, research, items, toggleable containers) -> `MS_MODS_ROOT=<EA root> python -I extract/hd_icons.py --catalog js/catalog.js`.
-- Tests: `node tests/harness.mjs`, `node tests/snippets-planner.mjs`.
+- `js/solver.js`: `solverRun(item, rate, mk, mode, opts)` (see SOLVER_CONCEPT.md) over `plan()`, plus the Solver window.
+- Tests: `node tests/harness.mjs`, `node tests/snippets-planner.mjs`, `node tests/solver.mjs`.
