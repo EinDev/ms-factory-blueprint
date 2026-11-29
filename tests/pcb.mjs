@@ -109,6 +109,29 @@ if (!flt || flt.test('miners')) {
   check(/Miners on this level: 1 of 2/.test(w) && /Not enough miners/.test(w), 'Solver summary: miners line + warning (' + w + ')');
   await pg.evaluate(() => {$('slvW').hidden = true});
 }
+if (!flt || flt.test('max')) {
+  // Max rate: one nickel + one titanium bay on a big floor, Mk1 belts: nickel ore (2 per Capacitor) caps it near 60/min; the result must place without a miner warning
+  const bay = (x, y, rot, rs) => ({name: 'BPO_MiningDroneBayBlock', x, y, rot, ...(rs ? {rs} : {})});
+  await setup(5, 5, [bay(10, 0, 0, 'nickelore'), bay(10, 2, 0, 'titaniumore')]);
+  const m = await pg.evaluate(async () => {const run = r => solverRun('ITEM_Capacitor', r, 0, 'resources', {}); const t0 = performance.now(); const x = await pcbMaxRate(run, 0, {}); x.ms = Math.round(performance.now() - t0);
+    if (x.ok) {const R = run(x.rate), P = pcbRun(R, 0, R.mk, {seed: x.seed}); x.place = P.ok ? (P.warn || 'ok') : P.why; const R2 = run(x.rate * 1.05); x.short105 = pcbMiners(R2, pcbBays(0, null), R2.mk).short.length > 0} return x});
+  check(m.ok && /miners \(Nickel Ore\)/.test(m.by) && m.short105 && m.place === 'ok', 'Max rate limited by the nickel miner, 5% more is short: ' + JSON.stringify(m));
+  // the reported station shape through the button: 6 unset bays on top of 2x2 A blocks
+  await pg.evaluate(() => {const st = CATALOG.blocks.find(b => b.name === 'BPO_Station_02A').class, bc = CATALOG.blocks.find(b => b.name === 'BPO_MiningDroneBayBlock').class;
+    S.blocks = []; uid = 1; layer = 0; sel = new Set(); [[17, 19], [19, 19], [21, 19], [18, 21], [20, 21]].forEach(([x, y]) => S.blocks.push({id: uid++, cls: st, x, y, h: 0, rot: 0, pid: 0}));
+    for (let i = 0; i < 6; i++) S.blocks.push({id: uid++, cls: bc, x: 17 + i, y: 18, h: 0, rot: 3, pid: 0}); all();
+    if ($('slvW').hidden) $('slvB').click(); window.__slv.setItem('ITEM_Capacitor')});
+  await pg.click('#slvMax');
+  await pg.waitForFunction(() => /^Max [\d.]+\/min|^Max: (?!trying|checking)/.test(document.getElementById('slvPlMsg').textContent), null, {timeout: 120000});
+  const u = await pg.evaluate(() => ({msg: $('slvPlMsg').textContent, rate: +$('slvRate').value}));
+  console.log('   ' + u.msg);
+  check(/^Max [\d.]+\/min on this level, limited by/.test(u.msg) && u.rate > 0, 'Max button on the reported station: ' + u.msg);
+  await pg.click('#slvPlace');
+  await pg.waitForFunction(() => /^Placed|not|failed|error/i.test(document.getElementById('slvPlMsg').textContent), null, {timeout: 60000});
+  const pl = await pg.evaluate(() => $('slvPlMsg').textContent);
+  check(/^Placed/.test(pl) && !/⚠/.test(pl), 'places at the max rate with no miner warning: ' + pl.slice(0, 100));
+  await pg.evaluate(() => {$('slvW').hidden = true});
+}
 if (!flt || flt.test('existing')) {
   // existing factory in the middle block: an Assembler with a live port and a belt; the new factory must route around and never link to them
   await setup(3, 3, [{cls: 'DAT_Assembler', x: 40, y: 40, rec: null}, {cls: 'DAT_ConveyorBelt2', x: 45, y: 42, rot: 0}, {cls: 'DAT_ConveyorBelt2', x: 46, y: 42, rot: 0}]);

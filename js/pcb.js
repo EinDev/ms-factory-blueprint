@@ -331,6 +331,27 @@ function pcbOut(G,nt,groups,RT,mk,st){
   const blk=new Set();ms.forEach(m=>{const f=floorAt(G.L,Math.floor(m.x/FC),Math.floor(m.y/FC));if(f)blk.add(f.id)});
   return{ok:true,ms,hand:nt.hand,extra:nt.extra,assign:asg,warn:nt.warn,stat:{machines:nt.inst.filter(I=>I.kind==="m").length,containers:nt.inst.filter(I=>I.kind!=="m"&&I.kind!=="bay").length,miners:nt.inst.filter(I=>I.kind==="bay").length,extra:nt.extra.length,seeds:nt.inst.filter(I=>I.kind==="seed").length,belts:nb,splitters:ns,ug:nu,groups:groups.length,span:[b-a,d-c],blocks:blk.size,...st}};
 }
+// highest goal rate this level supports: every ore from its free miners (no shortfall) and the factory places on the free floor.
+// run(rate) = solverRun result at that rate. Cheap limits (miners, floor area) by doubling + bisection, then real placements (bisection) below that.
+// prog(text) gets progress; async (yields between placements). -> {ok, rate, by} | {ok:false, why}
+async function pcbMaxRate(run,L,opts,prog){
+  opts=opts||{};prog=prog||(()=>{});const G=pcbGrid(L,opts.only);if(!G)return{ok:false,why:"no station floor on this level: place station blocks first"};
+  const bays=pcbBays(L,G),memo=new Map(),r2=v=>Math.floor(v*100)/100;
+  const chk=r=>{let c=memo.get(r);if(c)return c;const R=run(r),mn=pcbMiners(R,bays,R.mk),nt=pcbNets(R,R.mk,mn);
+    const area=nt.ok?nt.inst.filter(I=>!I.fixed).reduce((a,I)=>a+(I.w+1)*(I.h+1),0):Infinity;
+    c={R,ok:!mn.short.length&&area<=G.nFree,by:mn.short.length?"miners ("+mn.short.map(q=>plnNm(q.item)).join(", ")+")":area>G.nFree?"free floor":""};memo.set(r,c);return c};
+  let lo=0,hi=0.01,why="";
+  if(!chk(hi).ok){const c=chk(hi);return{ok:false,why:c.by.startsWith("miners")?"no free miner for "+c.by.slice(8,-1)+" on this level":"not enough free floor even for 0.01/min"}}
+  while(hi<1e7&&chk(hi).ok){lo=hi;hi*=2}why=chk(hi).by;
+  for(let k=0;k<24&&hi-lo>0.005;k++){const m=(lo+hi)/2;if(chk(m).ok)lo=m;else{hi=m;why=chk(m).by}}
+  lo=r2(lo);if(!(lo>0))return{ok:false,why:"limited by "+why+" below 0.01/min"};
+  // real placement: the area estimate is optimistic (routing needs room); bisect down until it places
+  const place=r=>{const R=run(r);for(let s=1;s<=4;s++)if(pcbRun(R,L,R.mk,{only:opts.only,seed:s,tries:4}).ok)return s;return 0};   // a few layouts per rate (routing is chaotic); returns the seed that placed
+  prog("Max: trying "+lo+"/min…");await new Promise(f=>setTimeout(f,0));
+  let sd=place(lo);if(sd)return{ok:true,rate:lo,by:why,seed:sd};
+  let a=0,b=lo,sa=0;for(let k=0;k<8&&b-a>0.01;k++){const m=r2((a+b)/2);if(m<=a)break;prog("Max: trying "+m+"/min ("+(k+1)+"/8)…");await new Promise(f=>setTimeout(f,0));const s=place(m);if(s){a=m;sa=s}else b=m}
+  return a>0?{ok:true,rate:a,by:"free floor (routing)",seed:sa}:{ok:false,why:"the factory does not fit on this level even at a low rate"};
+}
 // write a pcbRun result into the station (one undo step); returns the placed pieces
 function pcbApply(res,L){
   const base=uid,ms=res.ms.map((m,i)=>({...m,id:base+i,h:L,pid:0,mid:0}));

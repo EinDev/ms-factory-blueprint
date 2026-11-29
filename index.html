@@ -124,6 +124,7 @@
         <div class="slvF">
           <div class="plnIt"><span>Goal item</span><button id="slvItemB" type="button" aria-haspopup="listbox" title="Pick the goal item (type to search)"></button><input id="slvItem" type="hidden"></div>
           <label>Rate (items/min) <input id="slvRate" type="text" inputmode="decimal" data-calc value="1" title="You can type a calculation, e.g. 30*36" aria-label="Goal rate in items per minute"></label>
+          <button type="button" id="slvMax" title="Highest rate this level supports: every ore from free drone bays, and the factory must fit and route on the free floor (selected blocks only, if any)">Max</button>
           <fieldset class="slvUp" id="slvUp"><legend>Unlocked (research)</legend></fieldset>
           <label>Mode <select id="slvMode" aria-label="Optimisation mode"><option value="space">Minimal Space</option><option value="resources">Minimal Building Resources</option><option value="efficiency">Most Output Efficiency</option></select></label>
           <label class="chk"><input type="checkbox" id="slvProto"> Protomatter chain</label>
@@ -133,7 +134,7 @@
         <div id="slvExt" hidden><div class="sub">Items you already make elsewhere. Rate empty = all of it; with a rate only the rest is planned.</div><div id="slvExtL"></div><button type="button" id="slvExtAdd">+ Add item</button></div>
         <div id="slvOut" aria-live="polite"></div>
         <div class="slvPl"><button type="button" id="slvPlace" class="pri" title="Place this factory into the free floor of the station blocks on this level (only the selected blocks if you selected some): machines placed freely, belts routed like PCB traces">Place in station</button><span id="slvPlMsg" class="sub" role="status"></span></div>
-        <div><button type="button" id="slvReset" title="Forget the recipes you fixed in the Alts column">Reset recipe choices</button></div>
+        <div><button type="button" id="slvReset" title="Forget the recipes you picked in the Recipe column">Reset recipe choices</button></div>
       </div>
     </div>
     <div id="stW" class="fm" role="region" aria-labelledby="stWT" hidden>

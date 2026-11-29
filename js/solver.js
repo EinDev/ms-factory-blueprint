@@ -116,14 +116,15 @@ if(typeof document!=="undefined"&&document.getElementById("slvW")){
     if(!ores.length)return"";const a=M.alloc.filter(x=>!x.assign).length,u=M.alloc.filter(x=>x.assign).length;
     return `<div>Miners on this level: <b>${M.alloc.length}</b> of ${B.length} free drone bay${B.length===1?"":"s"} used${M.alloc.length?" ("+a+" already mining it"+(u?", "+u+" unset, would be set":"")+")":""}</div>`
       +(M.short.length?`<div class="warnline">${esc(pcbShortTxt(M.short))}</div>`:"")}
+  const slvSolve=(it,rate)=>solverRun(it,rate,slvMkMax(),$("slvMode").value,{...slvOpts(),proto:$("slvProto").checked,enr:$("slvEnr").checked,obs:false,lock:SLV.lock,no:slvNo()});
   function slvRun(){
     const it=$("slvItem").value,rate=+$("slvRate").value||0,O=$("slvOut");
     if(!it||!(rate>0)){O.innerHTML='<div class="sub">Pick a goal item and a rate above 0.</div>';SLV.last=null;return}
     const mode=$("slvMode").value,mk=slvMkMax(),o=slvOpts();
-    const R=solverRun(it,rate,mk,mode,{...o,proto:$("slvProto").checked,enr:$("slvEnr").checked,obs:false,lock:SLV.lock,no:slvNo()});SLV.last=R;
+    const R=slvSolve(it,rate);SLV.last=R;
     const BY=plnBy($("slvProto").checked,true,slvNo()),ALL=plnBy($("slvProto").checked,true),cr=R.rows.filter(n=>n.rec),alt=cr.filter(n=>n.alts>1).length,nd=cr.filter(n=>!n.isDef).length;
     const order=R.rows.slice().sort((a,b)=>(a.item===it?-1:b.item===it?1:0)||(!!b.rec-!!a.rec)||b.rate-a.rate);
-    const row=n=>{const sel=n.rec&&n.alts>1?`<select class="slvAlt" data-item="${esc(n.item)}" aria-label="Recipe for ${esc(plnNm(n.item))}">${(BY.get(n.item)||[]).map(x=>`<option value="${esc(rk(x.r))}"${rk(x.r)===rk(n.rec)?" selected":""}>${esc(plnCname(x.c))}: ${x.r.i.map(([y,q])=>q+" "+plnNm(y)).join(" + ")} -&gt; ${x.r.o[1]} (${secs(x.r.t)} s)</option>`).join("")}</select>`:(n.rec?"1":"");
+    const row=n=>{const sel=n.rec&&n.alts>1?`<select class="slvAlt" data-item="${esc(n.item)}" aria-label="Recipe for ${esc(plnNm(n.item))}">${(BY.get(n.item)||[]).map(x=>`<option value="${esc(rk(x.r))}"${rk(x.r)===rk(n.rec)?" selected":""}>${esc(plnCname(x.c))}: ${x.r.i.map(([y,q])=>q+" "+plnNm(y)).join(" + ")} -&gt; ${x.r.o[1]} (${secs(x.r.t)} s)</option>`).join("")}</select>`:(n.rec?'<span class="sub">only one</span>':"");
       const ex=n.ext>1e-9?` <span class="sub">(${plnR2(n.ext)} existing)</span>`:"";
       return `<tr class="${n.rec?"":"raw"}${n.isDef?"":" slvAltPick"}"><td>${itemHtml(n.item)}${n.locked?' <span class="sub" title="Fixed by you">&#128274;</span>':""}</td><td>${plnR2(n.rate)}${ex}</td><td>${n.rec?n.machines:"raw"}</td><td>${n.rec?esc(plnCname(n.crafter)):""}</td><td>${n.blk?n.blk.blocks+" &times; "+n.blk.bs.id:""}</td><td>${sel}</td></tr>`};
     const s=R.stats,score=mode==="efficiency"?plnR2(R.score)+" items/min per machine":mode==="space"?R.score+" block area (1x1 = 1)":R.score+" machines";
@@ -132,7 +133,7 @@ if(typeof document!=="undefined"&&document.getElementById("slvW")){
       +`<div>Recipe choices: <b>${cr.length}</b> items (${alt} with alternatives, ${nd} non-default)</div><div class="sub">Score: ${score} &middot; ${R.evals} plans compared</div>`
       +(R.cycle?'<div class="warnline">Recipe loop: figures approximate.</div>':"")+slvMinerHtml(R)
       +((l=>l.length?`<div class="warnline">Needs research you have not ticked: ${l.map(n=>esc(plnNm(n.item))+" ("+[...new Set(ALL.get(n.item).map(x=>plnCname(x.c)))].map(esc).join(" / ")+")").join(", ")}. Supplied from containers when placed.</div>`:"")(R.rows.filter(n=>!n.rec&&!n.ext&&ALL.get(n.item)&&!BY.get(n.item))))+`</div>`
-      +`<div class="slvTW"><table class="slvT"><thead><tr><th>Item</th><th>Rate/min</th><th>Machines</th><th>Crafter</th><th>Blocks</th><th>Alts</th></tr></thead><tbody>${order.map(row).join("")}</tbody></table></div>`;
+      +`<div class="slvTW"><table class="slvT"><thead><tr><th>Item</th><th>Rate/min</th><th>Machines</th><th>Crafter</th><th>Blocks</th><th title="Recipe used for this item. Pick another one to fix it; the solver then plans around your choice">Recipe</th></tr></thead><tbody>${order.map(row).join("")}</tbody></table></div>`;
   }
   const slvItemSet=id=>{$("slvItem").value=id;slvBtn($("slvItemB"),id);SLV.lock={};const P=id&&plan(id,1,slvMkMax(),{},{},{proto:$("slvProto").checked,enr:$("slvEnr").checked,no:slvNo()});const m=P&&P.nodes[id]&&P.nodes[id].pmach;if(m)$("slvRate").value=Math.max(1,Math.floor(m*100+1e-9)/100);slvRun()};
   slvBtn($("slvItemB"),"");
@@ -170,6 +171,14 @@ if(typeof document!=="undefined"&&document.getElementById("slvW")){
       const cr=$("cv").getBoundingClientRect(),wr=$("slvW").hidden?null:$("slvW").getBoundingClientRect(),vw=wr&&wr.left>cr.left+200?Math.min(W,wr.left-cr.left):W;   // centre in the canvas part left of the Solver window
       V.z=Math.max(.2,Math.min(4,Math.min(vw*.85/((x1-x0)*c),H*.85/((y1-y0)*c))));V.ox=vw/2-(x0+x1)/2*c*V.z;V.oy=H/2-(y0+y1)/2*c*V.z;draw();
     },20)};
+  // Max: highest rate the level's free miners and free floor support (pcbMaxRate), same block selection rule as Place in station
+  $("slvMax").onclick=async()=>{const it=$("slvItem").value,M=$("slvPlMsg");if(!it){toast("Pick a goal item first");return}
+    const only=[...sel].map(id=>S.blocks.find(b=>b.id===id)).filter(b=>b&&!isM(b)&&b.h===layer&&floorRect(b));
+    $("slvMax").disabled=true;M.textContent="Max: checking miners and floor…";await new Promise(f=>setTimeout(f,20));
+    let r;try{r=await pcbMaxRate(x=>slvSolve(it,x),layer,{only:only.length?only:null},t=>{M.textContent=t})}catch(e){console.error(e);r={ok:false,why:"internal error: "+e.message}}
+    $("slvMax").disabled=false;
+    if(!r.ok){M.textContent="Max: "+r.why;toast(r.why);return}
+    $("slvRate").value=r.rate;slvRun();SLV.seed=r.seed-1;/* Place in station next uses the layout that fitted */M.textContent="Max "+r.rate+"/min on this level, limited by "+r.by+".";toast("Rate set to "+r.rate+"/min")};
   const slvT=h=>{$("slvW").hidden=h;$("slvB").setAttribute("aria-pressed",!h);if(typeof fmSync==="function")fmSync();if(!h)slvRun()};
   $("slvB").onclick=()=>slvT(!$("slvW").hidden);$("slvWX").onclick=()=>{slvT(true);$("slvB").focus()};
   slvExtDraw();
