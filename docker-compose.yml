@@ -1,0 +1,8 @@
+# Coolify / any Docker host: builds the static site image (Dockerfile) and serves it on port 80.
+# Coolify: Build Pack "Docker Compose", then set the domain on the "web" service (ms-factory.apps.ein.dev). Locally: docker compose up --build, open http://localhost:8080
+services:
+  web:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "8080:80"

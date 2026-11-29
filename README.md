@@ -39,6 +39,9 @@ Browser tool to plan a station factory for **Main Sequence**: a top-down grid of
 ## Notes
 Game data and icons belong to the Main Sequence developers. This is an unofficial fan tool.
 
+## Deploy (Docker)
+`docker compose up -d --build` serves the site with nginx on http://localhost:8080 (`Dockerfile`, `deploy/nginx.conf`). The files are baked into the image (no volume), so a deploy always serves the commit it was built from; HTML/JS/CSS are sent with `Cache-Control: no-cache` so a new deploy shows up on the next load. Coolify: Build Pack "Docker Compose", domain on the `web` service. Tests, extract data and dev tools are not in the image (`.dockerignore`).
+
 ## File map
 - `index.html`: markup only (header, panels, dialogs). Loads `css/style.css` and the `js/*.js` scripts.
 - `css/style.css`: all styles.

@@ -1,0 +1,7 @@
+.git
+tests
+extract
+tools/*.py
+tools/*.mjs
+tools/city_play.js
+SOLVER_CONCEPT.md
