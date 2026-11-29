@@ -3663,7 +3663,8 @@ async function s37(br) {
   const pick = l.reduce((bi, s, i) => (s.lv > l[bi].lv ? i : bi), 0);
   // Import save never uses the File System Access picker (it refuses the game's AppData\Local save folder as a system folder): plain file chooser only
   await pg.evaluate(() => { window.__pk = null; window.showOpenFilePicker = async o => { window.__pk = o; throw new DOMException('x', 'AbortError'); }; });
-  const [fc] = await Promise.all([pg.waitForEvent('filechooser'), pg.click('#impSav')]);
+  await pg.click('#impSav');   // Import save opens the folder / which-file guide first; its Choose area opens the file chooser
+  const [fc] = await Promise.all([pg.waitForEvent('filechooser'), pg.click('#savDrop')]);
   chk('37 Import save button opens a file chooser and does not call showOpenFilePicker', !!fc && !(await pg.evaluate(() => window.__pk)));
   await pg.evaluate(() => { delete window.showOpenFilePicker; });
   await fc.setFiles(SAVF);

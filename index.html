@@ -254,6 +254,18 @@
   <div class="btns"><input id="impFile" type="file" accept=".json,application/json" aria-label="Choose JSON file" style="width:auto"><button id="impGo" class="pri">Import</button><button id="impX">Cancel</button></div>
 </dialog>
 <input id="savFile" type="file" accept=".sav" hidden aria-label="Choose Main Sequence save (*_S.sav)">
+<dialog id="dSavF" aria-labelledby="dSavFT">
+  <h3 id="dSavFT">Import save</h3>
+  <ol class="savSteps">
+    <li>Your saves are in this folder (Windows):
+      <div class="savPath"><code id="savDir"></code><button type="button" id="savCopy">Copy</button></div>
+      <span class="sub">In the file dialog, click the address bar at the top (or press Ctrl+L), paste it and press Enter. The browser cannot open that folder by itself.</span></li>
+    <li>Pick the file that ends in <b>_S.sav</b>, e.g. <code>MyGame_S.sav</code> or <code>MyGame-Autosave_S.sav</code>. The <code>_M.sav</code> next to it is only the menu preview (name, picture), it has no stations.</li>
+  </ol>
+  <div id="savDrop" class="savDrop" tabindex="0" role="button" aria-label="Choose a save file, or drop it here">Choose a save file&hellip; <span class="sub">or drop the _S.sav here</span></div>
+  <p id="savLast" class="sub" hidden></p>
+  <div class="btns"><button id="savFX">Cancel</button></div>
+</dialog>
 <dialog id="dSav" aria-labelledby="dSavT">
   <h3 id="dSavT">Import save</h3>
   <p class="sub">Pick a player station from the save. Replaces the current blueprint (undoable).</p>

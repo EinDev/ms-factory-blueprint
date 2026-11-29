@@ -286,12 +286,19 @@ $("impGo").onclick=()=>{if(importJson($("impTa").value))$("dImp").close()};
 let SAVL=null,SAVB=null,SAVN="";
 // Import save: plain file input (showOpenFilePicker refuses the game's AppData folder as a "system folder"). Hint: paste the game's save folder in the dialog's address bar.
 const SAVDIR="%LOCALAPPDATA%\\MainSequence\\Saved\\SaveGames";
-$("impSav").onclick=()=>{
-  // the plain chooser does not remember the folder: copy + hint on every click ("copied" only when the copy worked)
-  let ok=false;try{ok=!!navigator.clipboard&&navigator.clipboard.writeText(SAVDIR).then(()=>toast("Paste "+SAVDIR+" in the address bar (copied)"),()=>toast("Save folder: "+SAVDIR))}catch(e){}
-  if(!ok)toast("Save folder: "+SAVDIR);
-  $("savFile").value="";$("savFile").click()};
-$("savFile").onchange=e=>savOpen(e.target.files[0]);
+// Import save opens a small guide first: the folder (copy button; a web page cannot open it in the file dialog itself), which file to pick (_S.sav, not _M.sav),
+// the last file imported, a "Choose" area that opens the file dialog and also takes a dropped file
+const SAVLK="msfb.savLast";
+$("savDir").textContent=SAVDIR;
+$("impSav").onclick=()=>{let l="";try{l=localStorage.getItem(SAVLK)||""}catch(e){}
+  $("savLast").hidden=!l;$("savLast").textContent=l?"Last imported: "+l:"";$("savCopy").textContent="Copy";$("dSavF").showModal();$("savDrop").focus()};
+$("savCopy").onclick=()=>{const done=t=>{$("savCopy").textContent=t};try{navigator.clipboard.writeText(SAVDIR).then(()=>done("Copied"),()=>done("Select + Ctrl+C"))}catch(e){done("Select + Ctrl+C")}};
+const savPick=()=>{$("savFile").value="";$("savFile").click()};
+$("savDrop").onclick=savPick;$("savDrop").onkeydown=e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();savPick()}};
+$("savDrop").ondragover=e=>{e.preventDefault();$("savDrop").classList.add("on")};$("savDrop").ondragleave=()=>$("savDrop").classList.remove("on");
+$("savDrop").ondrop=e=>{e.preventDefault();$("savDrop").classList.remove("on");const f=e.dataTransfer&&e.dataTransfer.files[0];if(f){$("dSavF").close();savOpen(f)}};
+$("savFX").onclick=()=>$("dSavF").close();
+$("savFile").onchange=e=>{const f=e.target.files[0];if(!f)return;if($("dSavF").open)$("dSavF").close();savOpen(f)};
 // the game writes two files per save: <slot>_S.sav (the world, stations) and <slot>_M.sav (an Unreal GVAS SavedMetaData: name, playtime, screenshot).
 // _M.sav -> the _S slot name it points to ("" when unreadable); anything else -> null
 function savMetaSlot(u8){if(u8.length<8||String.fromCharCode(u8[0],u8[1],u8[2],u8[3])!=="GVAS")return null;
@@ -299,7 +306,7 @@ function savMetaSlot(u8){if(u8.length<8||String.fromCharCode(u8[0],u8[1],u8[2],u
   if(!rs.some(r=>r.includes("SavedMetaData")))return null;
   const k=rs.indexOf("SlotName");let v=k>=0?rs.slice(k+1).find(r=>r!=="StrProperty"&&!r.startsWith("/Script")):"";
   return v&&/^[\w .()-]{1,120}$/.test(v)?v:""}
-const savOpen=async f=>{if(!f)return;try{const ab=await f.arrayBuffer(),dj=typeof savImport==="function"?savImport(new Uint8Array(ab),b=>{const f=dim({cls:b.Class,rot:b.GridRotation});return[f.w,f.h]}):null;   // Designs folder blueprint (.sav): import directly
+const savOpen=async f=>{if(!f)return;try{localStorage.setItem(SAVLK,f.name)}catch(e){}try{const ab=await f.arrayBuffer(),dj=typeof savImport==="function"?savImport(new Uint8Array(ab),b=>{const f=dim({cls:b.Class,rot:b.GridRotation});return[f.w,f.h]}):null;   // Designs folder blueprint (.sav): import directly
  if(dj){if(importJson(JSON.stringify(dj)))toast("Imported design \""+dj.DisplayName+"\"");return}
  const mt=savMetaSlot(new Uint8Array(ab));if(mt!=null){toast("This is the save's summary file (_M.sav: name, playtime, picture), no stations in it. Pick "+(mt?mt+".sav":"the _S.sav file")+" from the same folder",9000);return}
  const l=parseSav(ab);if(!l.length){toast("No player stations found in this save");return}
