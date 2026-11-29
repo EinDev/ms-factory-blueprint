@@ -454,18 +454,24 @@ function ugLine(a,b,s,over,pv,col,pts){
   pts=pts||[a,b];cx.save();cx.lineCap="round";cx.lineJoin="round";cx.beginPath();cx.moveTo(pts[0][0],pts[0][1]);pts.slice(1).forEach(p=>cx.lineTo(p[0],p[1]));
   cx.strokeStyle="rgba(0,0,0,.55)";cx.lineWidth=Math.max(3,s*.14)+2;cx.stroke();
   cx.setLineDash(pv?[2,Math.max(4,s*.2)]:[Math.max(4,s*.3),Math.max(3,s*.2)]);cx.strokeStyle=over?"hsl(0,85%,65%)":col||(pv?"hsl(215,95%,62%)":"hsl(190,90%,72%)");cx.lineWidth=Math.max(2,s*.1);cx.stroke();
+  if(pts.length>2&&!pv){const p=pts[1],q=pts[pts.length-2],mx=(p[0]+q[0])/2,my=(p[1]+q[1])/2,an=Math.atan2(q[1]-p[1],q[0]-p[0]),r=Math.max(4,s*.16),co=Math.cos(an),si=Math.sin(an);   // arrowhead mid-tunnel: its direction
+    cx.setLineDash([]);cx.beginPath();cx.moveTo(mx+r*co,my+r*si);cx.lineTo(mx-r*co+.7*r*si,my-r*si-.7*r*co);cx.lineTo(mx-r*co-.7*r*si,my-r*si+.7*r*co);cx.closePath();
+    cx.lineWidth=2;cx.strokeStyle="rgba(0,0,0,.6)";cx.stroke();cx.fillStyle=over?"hsl(0,85%,65%)":col||"hsl(190,90%,72%)";cx.fill()}
   if(col){cx.setLineDash([]);cx.fillStyle=col;(pts.length>2?[pts[1],pts[pts.length-2]]:[a,b]).forEach(p=>{cx.beginPath();cx.arc(p[0],p[1],Math.max(3,s*.12),0,7);cx.fill()})}   // overlapping pair: coloured ends
   cx.restore();
 }
 // all underground pairs of the block set + the overlap index of each (found once per block set; drawing only culls)
 function ugDrawList(){const L=lyBlocks();if(L.ugd)return L.ugd;
-  const ps=ugPairs(L.v),sp=ps.map(q=>{const[dx]=DIR[q.u.rot];return[Math.min(dx?q.u.x:q.u.y,dx?q.t.x:q.t.y),Math.max(dx?q.u.x:q.u.y,dx?q.t.x:q.t.y),[q.u.cls,q.u.rot,dx?q.u.y:q.u.x].join("|")]}),by=new Map();
-  sp.forEach((z,i)=>(by.get(z[2])||by.set(z[2],[]).get(z[2])).push(i));
-  L.ugs=new Map();
-  return L.ugd=ps.map((q,i)=>{const g=by.get(sp[i][2]).filter(j=>sp[j][0]<=sp[i][1]&&sp[i][0]<=sp[j][1]),k=g.length>1?g.sort((x,y)=>x-y).indexOf(i):-1;
-    const side=k<0?-1:(k%2?1:-1)*(1+(k>>1));L.ugs.set(q.u.id,side);L.ugs.set(q.t.id,side);return{q,k,side}})}
-// a tunnel is drawn beside the belt direction line (cell centres), not on it: side -1 = over (left of a vertical one), +1 = under (right);
-// two tunnels sharing a stretch of the same line: one over, one under; more: further out. Returns the offset polyline centre -> beside -> beside -> centre.
+  // side by direction: east / south tunnels run over (left of) the belt line, west / north ones under (right of) it, so two tunnels going opposite
+  // ways on one line are always split. Same direction on one line (any tier): a tunnel that overlaps or touches (end to end) the previous one on
+  // its track moves one track further out (-1, -2, -3 / +1, +2, +3) with its own colour, instead of merging into one line
+  const ps=ugPairs(L.v),by=new Map(),out=ps.map(q=>{const[dx]=DIR[q.u.rot],a=dx?q.u.x:q.u.y,b=dx?q.t.x:q.t.y,z={q,lo:Math.min(a,b),hi:Math.max(a,b),key:(dx?"h":"v")+(dx?q.u.y:q.u.x)+((q.u.rot&3)<2?"+":"-")};
+    (by.get(z.key)||by.set(z.key,[]).get(z.key)).push(z);return z});
+  const TR=[1,2,3];
+  by.forEach(l=>{l.sort((p,q)=>p.lo-q.lo||q.hi-p.hi);const end=new Map(),sg=(l[0].q.u.rot&3)<2?-1:1;
+    l.forEach(z=>{const t=TR.find(t=>!(end.get(t)>=z.lo-1))||TR[TR.length-1];z.side=sg*t;z.tk=t-1;end.set(t,Math.max(end.get(t)??-1e9,z.hi))})});
+  L.ugs=new Map();out.forEach(z=>{L.ugs.set(z.q.u.id,z.side);L.ugs.set(z.q.t.id,z.side)});
+  return L.ugd=out.map(z=>({q:z.q,k:z.tk?z.tk:-1,side:z.side}))}
 const ugSide=id=>{const L=lyBlocks();if(!L.ugs)ugDrawList();return L.ugs.get(id)||-1};
 const ugPts=(a,b,rot,side,s)=>{const[dx]=DIR[rot&3],o=side*s*(.24+.14*(Math.abs(side)-1)),f=p=>dx?[p[0],p[1]+o]:[p[0]+o,p[1]];return[a,f(a),f(b),b]};
 function drawUG(s){
@@ -474,7 +480,7 @@ function drawUG(s){
   ugDrawList().forEach(({q,k,side})=>{const a=c(q.u),b=c(q.t);if(!vis(Math.min(a[0],b[0])-s,Math.min(a[1],b[1])-s,Math.abs(a[0]-b[0])+2*s,Math.abs(a[1]-b[1])+2*s))return;
     const pts=ugPts(a,b,q.u.rot,side,s);
     if(k<0){ugLine(a,b,s,q.n>q.max,false,null,pts);return}
-    ugLine(a,b,s,q.n>q.max,false,"hsl("+(k*95+20)%360+",90%,62%)",pts)});   // pairs whose spans overlap on one line: distinct colours, one over and one under the belt line
+    ugLine(a,b,s,q.n>q.max,false,["","hsl(130,75%,58%)","hsl(25,90%,62%)"][k],pts)});   // further tracks (a same-direction neighbour on the line): own colour
 }
 // Layout view: a block spanning several levels (catalog `levels`) shows on every level it covers
 const lvDist=b=>layer<b.h?b.h-layer:Math.max(0,layer-(b.h+lvl(b)-1));   // levels between the viewed level and the nearest level the block covers (ghost layers count a tall block from its nearest storey)
