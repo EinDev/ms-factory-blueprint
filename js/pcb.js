@@ -14,6 +14,7 @@ const pcbDir=(dx,dy)=>DIR.findIndex(d=>d[0]===dx&&d[1]===dy);
 
 // ---- free floor grid of level L. only = blocks to use (null = every block of the level)
 function pcbGrid(L,only){
+  only=(only||[]).filter(b=>b&&!isM(b)&&b.h===L&&floorRect(b));if(!only.length)only=null;   // selected blocks without a floor (drone bay, dock, solar...) are ignored; none left = the whole level
   const A=areas(L);let R=A.rects.filter(r=>r.w>0&&r.h>0);if(!R.length)return null;
   let x0=1e9,y0=1e9,x1=-1e9,y1=-1e9;R.forEach(r=>{x0=Math.min(x0,r.x);y0=Math.min(y0,r.y);x1=Math.max(x1,r.x+r.w);y1=Math.max(y1,r.y+r.h)});
   const W=x1-x0,H=y1-y0,N=W*H,free=new Uint8Array(N),res=new Uint8Array(N),idx=(x,y)=>x<x0||y<y0||x>=x1||y>=y1?-1:(y-y0)*W+(x-x0);
@@ -27,10 +28,11 @@ function pcbGrid(L,only){
       if(isBelt(b)){const D=DIR[b.rot&3];mark(b.x+D[0],b.y+D[1])}   // an existing belt would feed into a new piece there
       portsOf(b).forEach(p=>{if(p.en)mark(p.x+p.nx,p.y+p.ny)});return}   // live port of an existing machine: a new belt there would link to it
     const d=def(b.cls);if(d&&d.elevator)portsOf(b).forEach(p=>{if(p.en)mark(p.x+p.nx,p.y+p.ny)});
-    const n=nfRect(b);if(n)rect({x:n.x-1,y:n.y-1,w:n.w+2,h:n.h+2},i=>res[i]=1);   // docks / drone bays: belts beside a bay pull from it
+    if(rsOk(b.cls)){const t=shapeTf(b);if(t){const d=DIR[(2+(b.rot|0))&3];t.sh.ports.forEach(pt=>{const[px,py]=t.f(pt[1],pt[2]);mark(Math.floor(px+d[0]*.5),Math.floor(py+d[1]*.5))})}return}   // drone bay: only the cell in front of each port pulls its ore (a miner the plan uses gets these back for its own belts)
+    const n=nfRect(b);if(n)rect({x:n.x-1,y:n.y-1,w:n.w+2,h:n.h+2},i=>res[i]=1);   // docks: belts beside a bay pull from it
   });
   let nFree=0;for(let i=0;i<N;i++)if(free[i]&&!res[i])nFree++;
-  return{L,x0,y0,W,H,N,free,res,idx,nFree,pin:new Int32Array(N)};
+  return{L,x0,y0,W,H,N,free,res,idx,nFree,pin:new Int32Array(N),only};
 }
 
 // ---- miners (Mining Drone Bays) on level L: each output port is an endless source of the bay's ore at belt speed (model.js dockBelts).
@@ -274,7 +276,7 @@ function pcbRun(R,L,mk,opts){
   const bays=opts.noMiners?[]:pcbBays(L,G),mn=pcbMiners(R,bays,mk);
   mn.alloc.forEach(a=>a.bay.ports.forEach(p=>{const c=G.idx(p.x,p.y);G.pin[c]=a.bay.b.id;G.res[c]=0}));   // its port cells: free for its own belt only
   const nt=pcbNets(R,mk,mn);if(!nt.ok)return nt;nt.warn=mn.short.length?pcbShortTxt(mn.short):"";
-  const area=nt.inst.filter(I=>!I.fixed).reduce((a,I)=>a+(I.w+1)*(I.h+1),0);if(area>G.nFree)return{ok:false,why:"not enough free floor: the machines need about "+area+" cells, the level has "+G.nFree+" free. Add blocks or clear space"};
+  const area=nt.inst.filter(I=>!I.fixed).reduce((a,I)=>a+(I.w+1)*(I.h+1),0);if(area>G.nFree)return{ok:false,why:"not enough free floor: the machines need about "+area+" cells, "+(G.only?"the "+G.only.length+" selected block"+(G.only.length>1?"s have ":" has ")+G.nFree+" free. Select more blocks, or none to use the whole level":"this level has "+G.nFree+" free. Add blocks or clear space")};
   let last="";
   for(let tryN=0;tryN<(opts.tries||6);tryN++){
     const rnd=pcbRng((opts.seed||1)*7919+tryN*104729),gap=1+(tryN>>1);

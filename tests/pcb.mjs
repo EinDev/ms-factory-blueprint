@@ -89,7 +89,19 @@ if (!flt || flt.test('miners')) {
     check(JSON.stringify(r.rs) === JSON.stringify(['nickelore', 'silica']) && r.boxes.includes('ITEM_TitaniumOre') && !r.boxes.includes('ITEM_NickelOre'), 'miners B: assignments unchanged, titanium ore from a container (' + r.boxes + ')');
     check(r.got.ITEM_Capacitor >= 30 * 0.95, 'miners B: still delivers ' + r.got.ITEM_Capacitor);
   }
+  // user station shape: a row of 2x2 A blocks with drone bays docked on top (rot 3), one bay selected; the first floor row under the bays must stay routable
+  r = await pg.evaluate(() => {
+    const st = CATALOG.blocks.find(b => b.name === 'BPO_Station_02A').class, bay = CATALOG.blocks.find(b => b.name === 'BPO_MiningDroneBayBlock').class;
+    S.blocks = []; uid = 1; layer = 0;
+    [[17, 19], [19, 19], [21, 19], [18, 21], [20, 21]].forEach(([x, y]) => S.blocks.push({id: uid++, cls: st, x, y, h: 0, rot: 0, pid: 0}));
+    for (let i = 0; i < 6; i++) S.blocks.push({id: uid++, cls: bay, x: 17 + i, y: 18, h: 0, rot: 3, pid: 0});
+    all();
+    const R = solverRun('ITEM_Capacitor', 30, 1, 'resources', {}), P = pcbRun(R, 0, R.mk, {only: [S.blocks[6]]});
+    return P.ok ? {ok: true, miners: P.stat.miners, warn: P.warn, boxes: P.ms.filter(m => m.ct).length} : {why: P.why};
+  });
+  check(r.ok && r.miners === 2 && !r.warn && r.boxes === 1, 'bays docked on top, a bay selected: placed from 2 miners, only the output container (' + JSON.stringify(r) + ')');
   // Solver summary shows the warning before placing
+  await setup(3, 3, [bay(6, 0, 0, 'nickelore'), bay(-1, 0, 2, 'silica')]);
   const w = await pg.evaluate(() => {S.blocks = S.blocks.filter(b => !isM(b)); all(); $('slvW').hidden = false; window.__slv.setItem('ITEM_Capacitor'); $('slvRate').value = 30; window.__slv.run(); return [...document.querySelectorAll('#slvOut .slvSum div')].map(d => d.textContent).filter(t => /iner/.test(t)).join(' | ')});
   check(/Miners on this level: 1 of 2/.test(w) && /Not enough miners/.test(w), 'Solver summary: miners line + warning (' + w + ')');
   await pg.evaluate(() => {$('slvW').hidden = true});
@@ -107,6 +119,11 @@ if (!flt || flt.test('selected')) {
   check(!r.why && r.inSel, 'only the selected block is used' + (r.why ? ': ' + r.why : ''));
 }
 if (!flt || flt.test('floor')) {
+  // a selected block without a floor (drone bay) does not limit the placement (it used to leave 0 free cells)
+  await setup(2, 2, [{name: 'BPO_MiningDroneBayBlock', x: 4, y: 0, rot: 0}]);
+  const sb = await pg.evaluate(() => {const R = solverRun('ITEM_Capacitor', 30, 1, 'resources', {}), bay = S.blocks.find(b => rsOk(b.cls)), a = pcbRun(R, 0, 1, {only: [bay]}), b = pcbRun(R, 0, 1, {only: [S.blocks[0]]}); return {a: a.ok ? 'ok' : a.why, b: b.ok ? 'ok' : b.why}});
+  check(sb.a === 'ok', 'selected drone bay only: whole level used (' + sb.a + ')');
+  check(sb.b === 'ok' || /selected block/.test(sb.b), 'one selected block: placed there, or the message names the selection (' + sb.b + ')');
   await pg.evaluate(() => {S.blocks = [{id: 1, cls: CATALOG.blocks.find(b => b.name === 'BPO_Station_01').class, x: 0, y: 0, h: 0, rot: 0, pid: 0}]; uid = 2; all()});
   const r = await pg.evaluate(() => pcbRun(solverRun('ITEM_AdvancedCircuits', 10, 1, 'resources', {}), 0, 1, {}));
   check(!r.ok && /not enough free floor/.test(r.why), 'too little floor: clear message (' + r.why + ')');

@@ -145,7 +145,7 @@ if(typeof document!=="undefined"&&document.getElementById("slvW")){
     if(Object.keys(slvOpts().extRates).length||slvOpts().ext.length)toast("Copied. The planner has no existing capacity: those items are planned in full there")};
   // Place in station: pcb.js into the free floor of this level (selected blocks only, if any). Each click is a new layout (seed) and a new copy; Undo removes it.
   $("slvPlace").onclick=()=>{const R=SLV.last,M=$("slvPlMsg");if(!R){toast("Nothing to place: pick a goal item");return}
-    const only=[...sel].map(id=>S.blocks.find(b=>b.id===id)).filter(b=>b&&!isM(b)&&b.h===layer);
+    const only=[...sel].map(id=>S.blocks.find(b=>b.id===id)).filter(b=>b&&!isM(b)&&b.h===layer&&floorRect(b));   // only blocks with a floor limit the placement
     M.textContent="Placing…";SLV.seed=(SLV.seed||0)+1;
     setTimeout(()=>{let P;try{P=pcbRun(R,layer,R.mk,{only:only.length?only:null,seed:SLV.seed})}catch(e){console.error(e);P={ok:false,why:"internal error: "+e.message}}
       if(!P.ok){M.textContent=P.why+(P.warn?" ⚠ "+P.warn:"");toast(P.why);return}
