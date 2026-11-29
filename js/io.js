@@ -62,7 +62,7 @@ function build(noConn){
     FactoryLayout:{FloorCellsPerBlock:FC,DoorwayCells:DW,ClosedDoorways:S.closed.map(k=>{const a=k.split("|");return{Height:+a[0],X:+a[1],Y:+a[2],Edge:a[3],Seg:+a[4]}})},
     Catalog:OV};
 }
-function toast(m){const t=$("toast");t.textContent=m;t.classList.add("show");clearTimeout(toast.t);toast.t=setTimeout(()=>t.classList.remove("show"),2400)}
+function toast(m,ms){const t=$("toast");t.textContent=m;t.classList.add("show");clearTimeout(toast.t);toast.t=setTimeout(()=>t.classList.remove("show"),ms||2400)}   // ms: how long it stays (default 2.4 s)
 $("exp").onclick=()=>{$("expTa").value=JSON.stringify(build(true),null,2);$("dExp").showModal()};
 $("expX").onclick=()=>$("dExp").close();
 $("expCp").onclick=async()=>{const ta=$("expTa");try{await navigator.clipboard.writeText(ta.value)}catch(e){ta.select();document.execCommand("copy")}toast("Copied")};
@@ -292,8 +292,16 @@ $("impSav").onclick=()=>{
   if(!ok)toast("Save folder: "+SAVDIR);
   $("savFile").value="";$("savFile").click()};
 $("savFile").onchange=e=>savOpen(e.target.files[0]);
+// the game writes two files per save: <slot>_S.sav (the world, stations) and <slot>_M.sav (an Unreal GVAS SavedMetaData: name, playtime, screenshot).
+// _M.sav -> the _S slot name it points to ("" when unreadable); anything else -> null
+function savMetaSlot(u8){if(u8.length<8||String.fromCharCode(u8[0],u8[1],u8[2],u8[3])!=="GVAS")return null;
+  const rs=[];let cur="";for(let i=0;i<u8.length&&rs.length<400;i++){const c=u8[i];if(c>=32&&c<127)cur+=String.fromCharCode(c);else{if(cur.length>=3)rs.push(cur);cur=""}}
+  if(!rs.some(r=>r.includes("SavedMetaData")))return null;
+  const k=rs.indexOf("SlotName");let v=k>=0?rs.slice(k+1).find(r=>r!=="StrProperty"&&!r.startsWith("/Script")):"";
+  return v&&/^[\w .()-]{1,120}$/.test(v)?v:""}
 const savOpen=async f=>{if(!f)return;try{const ab=await f.arrayBuffer(),dj=typeof savImport==="function"?savImport(new Uint8Array(ab),b=>{const f=dim({cls:b.Class,rot:b.GridRotation});return[f.w,f.h]}):null;   // Designs folder blueprint (.sav): import directly
  if(dj){if(importJson(JSON.stringify(dj)))toast("Imported design \""+dj.DisplayName+"\"");return}
+ const mt=savMetaSlot(new Uint8Array(ab));if(mt!=null){toast("This is the save's summary file (_M.sav: name, playtime, picture), no stations in it. Pick "+(mt?mt+".sav":"the _S.sav file")+" from the same folder",9000);return}
  const l=parseSav(ab);if(!l.length){toast("No player stations found in this save");return}
  if(l.length===1){if(importJson(JSON.stringify(l[0].json)))svPut(ab,f.name,l,0);return}
  SAVL=l;SAVB=ab;SAVN=f.name;$("savSt").replaceChildren(...l.map((s,i)=>new Option(`${s.name} (${s.json.Blocks.length} blocks, ${s.json.DefaultMachines.length} machines)`,String(i))));$("dSav").showModal()}catch(err){toast("Save read failed: "+err.message)}};
