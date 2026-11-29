@@ -47,6 +47,7 @@
       <button role="menuitem" id="simB" class="hbt" aria-pressed="false" aria-controls="smW" title="Simulation window"><span class="ic" aria-hidden="true">&#9654;</span><span class="tx">Simulation</span></button>
       <button role="menuitem" id="thB" class="hbt" aria-pressed="false" aria-controls="dProd" title="Theoretical production: full speed, limited by belts"><span class="ic" aria-hidden="true">&#931;</span><span class="tx">Theoretical</span></button>
       <button role="menuitem" id="plnB" class="hbt" aria-label="Planner" title="Planner: target item, rate, machines and belts (schematic only)" aria-pressed="false"><span class="ic" aria-hidden="true">&#9638;</span><span class="tx">Planner</span></button>
+      <button role="menuitem" id="slvB" class="hbt" aria-pressed="false" aria-controls="slvW" title="Solver: best recipes and machine counts for a goal item and rate"><span class="ic" aria-hidden="true">&#9881;&#xFE0E;</span><span class="tx">Solver</span></button>
     </div></div>
     <button id="lvB" class="hbt" aria-pressed="false" aria-controls="lvW" title="Level window (up/down, ghost levels)"><span class="tx">Level</span> <span id="lvN">1</span></button>
     <button id="flwB" class="hbt" aria-pressed="false" aria-controls="fwW" title="Flow window: links and bottlenecks"><span class="ic" aria-hidden="true">&#8644;</span><span class="tx">Flow</span></button>
@@ -126,6 +127,23 @@
         <button id="simB" class="hbt" aria-pressed="false" aria-controls="smW" title="Simulation window"><span class="ic" aria-hidden="true">&#9654;</span><span class="tx">Simulation</span></button>
         <button id="thB" class="hbt" aria-pressed="false" aria-controls="dProd" title="Theoretical production: full speed, limited by belts"><span class="ic" aria-hidden="true">&#931;</span><span class="tx">Theoretical</span></button>
         <button id="plnB" class="hbt" aria-label="Planner" title="Planner: target item, rate, machines and belts (schematic only)" aria-pressed="false"><span class="ic" aria-hidden="true">&#9638;</span><span class="tx">Planner</span></button>
+      </div>
+    </div>
+    <div id="slvW" class="fm" role="region" aria-labelledby="slvWT" hidden>
+      <div class="fmh"><h3 id="slvWT">Solver</h3><button id="slvCopy" type="button" title="Open this result in the Planner (item, rate, belt and recipe picks)">Copy to Planner</button><button id="slvWX" aria-label="Close solver" title="Close">&times;</button></div>
+      <div class="fmb">
+        <div class="slvF">
+          <div class="plnIt"><span>Goal item</span><button id="slvItemB" type="button" aria-haspopup="listbox" title="Pick the goal item (type to search)"></button><input id="slvItem" type="hidden"></div>
+          <label>Rate (items/min) <input id="slvRate" type="text" inputmode="decimal" data-calc value="1" title="You can type a calculation, e.g. 30*36" aria-label="Goal rate in items per minute"></label>
+          <label>Belt <select id="slvMk" aria-label="Highest belt tier available" title="Highest belt tier you have: Minimal Building Resources may pick a lower one that still carries every flow"><option value="0">Mk1</option><option value="1">Mk2</option><option value="2" selected>Mk3</option></select></label>
+          <label>Mode <select id="slvMode" aria-label="Optimisation mode"><option value="space">Minimal Space</option><option value="resources">Minimal Building Resources</option><option value="efficiency">Most Output Efficiency</option></select></label>
+          <label class="chk"><input type="checkbox" id="slvProto"> Protomatter chain</label>
+          <label class="chk"><input type="checkbox" id="slvEnr"> Enriched ores</label>
+          <label class="chk"><input type="checkbox" id="slvExtOn"> Existing capacity</label>
+        </div>
+        <div id="slvExt" hidden><div class="sub">Items you already make elsewhere. Rate empty = all of it; with a rate only the rest is planned.</div><div id="slvExtL"></div><button type="button" id="slvExtAdd">+ Add item</button></div>
+        <div id="slvOut" aria-live="polite"></div>
+        <div><button type="button" id="slvReset" title="Forget the recipes you fixed in the Alts column">Reset recipe choices</button></div>
       </div>
     </div>
     <div id="stW" class="fm" role="region" aria-labelledby="stWT" hidden>
@@ -270,6 +288,7 @@
 <script defer src="js/palette.js"></script>
 <script defer src="js/inspector.js"></script>
 <script defer src="js/planner.js"></script>
+<script defer src="js/solver.js"></script>
 <script defer src="js/prefab.js"></script>
 <script src="js/dock_apply.js"></script>
 <script src="js/tpl/iface.js"></script>

@@ -135,6 +135,7 @@ if(typeof document!=="undefined"&&document.getElementById("slvW")){
   $("slvCopy").onclick=()=>{const R=SLV.last;if(!R){toast("Nothing to copy: pick a goal item");return}
     $("plnProto").value=$("slvProto").checked?"1":"0";plnFillItems();$("plnItem").value=R.item;plnItemRefresh();
     $("plnRate").value=R.rate;$("plnMk").value=R.mk;$("plnEnr").checked=$("slvEnr").checked;PLN_PICK={...R.pick};PLN_OFF=new Map();
+    if(document.documentElement.classList.contains("mob"))slvT(true);   // phone: one sheet at a time, the planner takes the screen
     if($("pln").hidden)$("plnB").click();else{plnDraw();plnFit()}
     if(Object.keys(slvOpts().extRates).length||slvOpts().ext.length)toast("Copied. The planner has no existing capacity: those items are planned in full there")};
   const slvT=h=>{$("slvW").hidden=h;$("slvB").setAttribute("aria-pressed",!h);if(typeof fmSync==="function")fmSync();if(!h)slvRun()};

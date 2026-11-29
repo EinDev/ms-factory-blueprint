@@ -125,3 +125,4 @@ html.mob.hbc.placing #mFit{bottom:128px}
 html.mob.hbc.mh #mSel{bottom:118px}
 html.mob.hbc.mh #mFit{bottom:174px}
 html.mob.hbc #mPlace:not([hidden]){bottom:16px}
+html.mob #slvCopy{font-size:14px;min-width:0;padding:0 10px}html.mob .slvF label{min-height:44px}
