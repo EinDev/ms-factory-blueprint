@@ -95,9 +95,15 @@ if(typeof document!=="undefined"&&document.getElementById("slvW")){
   const slvModeNm={space:"Minimal Space",resources:"Minimal Building Resources",efficiency:"Most Output Efficiency"};
   // upgrades: off until the player ticks them (assume nothing past the base tier). Advanced Assembler = its recipes; Logistics Mk2/Mk3 = belt, splitter and underground tier
   // research: every machine past the base Assembler / Refinery and the belt tiers are off until ticked (assume nothing is unlocked); remembered in this browser
-  const SLV_UP=[["AA","CRAFT_AdvancedAssembler","Advanced Assembler"],["EC","CRAFT_Enrichment","Enrichment Chamber"],["GC","CRAFT_GrowthChamber","Growth Chamber"],["SC","CRAFT_Supercomputer","Supercomputer"],["RS","CRAFT_RelicSynthesizer","Relic Synthesizer"],["AR","CRAFT_Armoury","Armoury"],["L2",null,"Logistics Mk2"],["L3",null,"Logistics Mk3"]];
-  $("slvUp").insertAdjacentHTML("beforeend",SLV_UP.map(([k,c,l])=>`<label class="chk" title="${c?esc(l)+" (off: its recipes are not used)":esc(l)+": conveyor belt, splitter and underground belt"}"><input type="checkbox" id="slvUp${k}"> ${esc(l)}</label>`).join(""));
-  const SLV_UPK="msfb.slvUp",slvNo=()=>SLV_UP.filter(([k,c])=>c&&!$("slvUp"+k).checked).map(u=>u[1]),slvMkMax=()=>$("slvUpL3").checked?2:$("slvUpL2").checked?1:0;
+  const SLV_UP=[["AA","CRAFT_AdvancedAssembler","Advanced Assembler"],["EC","CRAFT_Enrichment","Enrichment Chamber"],["GC","CRAFT_GrowthChamber","Growth Chamber"],["SC","CRAFT_Supercomputer","Supercomputer"],["RS","CRAFT_RelicSynthesizer","Relic Synthesizer"],["AR","CRAFT_Armoury","Armoury"],["L2",null,"Logistics Mk2"],["L3",null,"Logistics Mk3"],
+    // alternate recipes, each behind its own research (game data, extract/rea research.json all_imports REC_*): off = that recipe is not used
+    ["OE",null,"Ore Enrichment",(c,r)=>c==="CRAFT_Refinery"&&r.i.some(([x])=>/^ITEM_Enriched\w*Ore$/.test(x)),"Ore Enrichment research: Titanium / Nickel / Cobalt Plates from enriched ore (Refinery)"],
+    ["MC",null,"Magnetic Coils Alt",(c,r)=>r.o[0]==="ITEM_MagneticCoils"&&r.i.some(([x])=>x==="ITEM_CobaltPlates"),"Magnetic Coils alternate recipe: 2 Nickel + 2 Cobalt Plates -> 8 coils"],
+    ["MG",null,"Maglev Coupling Alt",(c,r)=>r.o[0]==="ITEM_MaglevCoupling"&&c==="CRAFT_AdvancedAssembler","Maglev Coupling alternate recipe (Advanced Assembler)"]];
+  const slvRecK=f=>Object.keys(RECS).flatMap(c=>RECS[c].filter(r=>f(c,r)).map(rk));
+  $("slvUp").insertAdjacentHTML("beforeend",SLV_UP.map(([k,c,l,f,t])=>`<label class="chk" title="${t?esc(t):c?esc(l)+" (off: its recipes are not used)":esc(l)+": conveyor belt, splitter and underground belt"}"><input type="checkbox" id="slvUp${k}"> ${esc(l)}</label>`).join(""));
+  const SLV_UPK="msfb.slvUp",slvNo=()=>SLV_UP.filter(([k,c,l,f])=>(c||f)&&!$("slvUp"+k).checked).flatMap(([k,c,l,f])=>c?[c]:slvRecK(f)),   // locked crafters + the recipe keys of locked alternate recipes
+  slvMkMax=()=>$("slvUpL3").checked?2:$("slvUpL2").checked?1:0;
   try{const u=JSON.parse(localStorage.getItem(SLV_UPK)||"{}");SLV_UP.forEach(([k])=>{$("slvUp"+k).checked=!!u["slvUp"+k]})}catch(e){}
   const slvUpSave=()=>{try{localStorage.setItem(SLV_UPK,JSON.stringify(Object.fromEntries(SLV_UP.map(([k])=>["slvUp"+k,$("slvUp"+k).checked]))))}catch(e){}};
   const slvItems=()=>[...plnBy($("slvProto").checked,false,slvNo()).keys()].filter(k=>ITEMS[k]).sort((a,b)=>plnNm(a).localeCompare(plnNm(b)));
@@ -116,7 +122,7 @@ if(typeof document!=="undefined"&&document.getElementById("slvW")){
     if(!ores.length)return"";const a=M.alloc.filter(x=>!x.assign).length,u=M.alloc.filter(x=>x.assign).length;
     return `<div>Miners on this level: <b>${M.alloc.length}</b> of ${B.length} free drone bay${B.length===1?"":"s"} used${M.alloc.length?" ("+a+" already mining it"+(u?", "+u+" unset, would be set":"")+")":""}</div>`
       +(M.short.length?`<div class="warnline">${esc(pcbShortTxt(M.short))}</div>`:"")}
-  const slvSolve=(it,rate)=>solverRun(it,rate,slvMkMax(),$("slvMode").value,{...slvOpts(),proto:$("slvProto").checked,enr:$("slvEnr").checked,obs:false,lock:SLV.lock,no:slvNo()});
+  const slvSolve=(it,rate)=>solverRun(it,rate,slvMkMax(),$("slvMode").value,{...slvOpts(),proto:$("slvProto").checked,enr:false,obs:false,lock:SLV.lock,no:slvNo()});
   function slvRun(){
     const it=$("slvItem").value,rate=+$("slvRate").value||0,O=$("slvOut");
     if(!it||!(rate>0)){O.innerHTML='<div class="sub">Pick a goal item and a rate above 0.</div>';SLV.last=null;return}
@@ -135,11 +141,11 @@ if(typeof document!=="undefined"&&document.getElementById("slvW")){
       +((l=>l.length?`<div class="warnline">Needs research you have not ticked: ${l.map(n=>esc(plnNm(n.item))+" ("+[...new Set(ALL.get(n.item).map(x=>plnCname(x.c)))].map(esc).join(" / ")+")").join(", ")}. Supplied from containers when placed.</div>`:"")(R.rows.filter(n=>!n.rec&&!n.ext&&ALL.get(n.item)&&!BY.get(n.item))))+`</div>`
       +`<div class="slvTW"><table class="slvT"><thead><tr><th>Item</th><th>Rate/min</th><th>Machines</th><th>Crafter</th><th>Blocks</th><th title="Recipe used for this item. Pick another one to fix it; the solver then plans around your choice">Recipe</th></tr></thead><tbody>${order.map(row).join("")}</tbody></table></div>`;
   }
-  const slvItemSet=id=>{$("slvItem").value=id;slvBtn($("slvItemB"),id);SLV.lock={};const P=id&&plan(id,1,slvMkMax(),{},{},{proto:$("slvProto").checked,enr:$("slvEnr").checked,no:slvNo()});const m=P&&P.nodes[id]&&P.nodes[id].pmach;if(m)$("slvRate").value=Math.max(1,Math.floor(m*100+1e-9)/100);slvRun()};
+  const slvItemSet=id=>{$("slvItem").value=id;slvBtn($("slvItemB"),id);SLV.lock={};const P=id&&plan(id,1,slvMkMax(),{},{},{proto:$("slvProto").checked,enr:false,no:slvNo()});const m=P&&P.nodes[id]&&P.nodes[id].pmach;if(m)$("slvRate").value=Math.max(1,Math.floor(m*100+1e-9)/100);slvRun()};
   slvBtn($("slvItemB"),"");
   $("slvItemB").onclick=()=>inlinePick($("slvItemB"),slvItems(),id=>{slvItemSet(id);$("slvItemB").focus()},"(none)");
   $("slvRate").oninput=$("slvRate").onchange=slvRun;
-  ["slvMode","slvEnr"].forEach(i=>$(i).onchange=slvRun);
+  $("slvMode").onchange=slvRun;
   SLV_UP.forEach(([k])=>{const i="slvUp"+k;$(i).onchange=()=>{if(i==="slvUpL3"&&$(i).checked)$("slvUpL2").checked=true;if(i==="slvUpL2"&&!$(i).checked)$("slvUpL3").checked=false;if(!/L\d/.test(k))SLV.lock={};slvUpSave();slvRun()}});   // Mk3 implies Mk2
   $("slvProto").onchange=()=>{if(!$("slvProto").checked)SLV.lock={};slvRun()};
   $("slvExtOn").onchange=()=>{slvExtDraw();slvRun()};
@@ -149,7 +155,7 @@ if(typeof document!=="undefined"&&document.getElementById("slvW")){
   // Copy to Planner: same item, rate, belt, Protomatter / enriched settings and the solver's picks; the planner has no existing capacity, so those items are planned in full there
   $("slvCopy").onclick=()=>{const R=SLV.last;if(!R){toast("Nothing to copy: pick a goal item");return}
     $("plnProto").value=$("slvProto").checked?"1":"0";plnFillItems();$("plnItem").value=R.item;plnItemRefresh();
-    $("plnRate").value=R.rate;$("plnMk").value=R.mk;$("plnEnr").checked=$("slvEnr").checked;PLN_PICK={...R.pick};PLN_OFF=new Map();
+    $("plnRate").value=R.rate;$("plnMk").value=R.mk;$("plnEnr").checked=Object.values(R.plan.nodes).some(n=>n.rec&&n.rec.i.some(([x])=>PLN_ENR.test(x)));PLN_PICK={...R.pick};PLN_OFF=new Map();
     if(document.documentElement.classList.contains("mob"))slvT(true);   // phone: one sheet at a time, the planner takes the screen
     if($("pln").hidden)$("plnB").click();else{plnDraw();plnFit()}
     if(Object.keys(slvOpts().extRates).length||slvOpts().ext.length)toast("Copied. The planner has no existing capacity: those items are planned in full there")};

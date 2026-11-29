@@ -76,7 +76,7 @@ await pg.click('#slvB');
 check(await pg.isVisible('#slvW'), 'solver window opens from Windows');
 // research checkboxes: all off by default (base Assembler / Refinery, Mk1 belts)
 const ups = await pg.evaluate(() => [...document.querySelectorAll('#slvUp input')].map(i => i.id + '=' + i.checked));
-check(ups.length === 8 && ups.every(u => /=false$/.test(u)), 'research checkboxes, all off by default: ' + ups.join(' '));
+check(ups.length === 11 && ups.every(u => /=false$/.test(u)), 'research checkboxes, all off by default: ' + ups.join(' '));
 const base = await pg.evaluate(() => {
   const crs = R => [...new Set(Object.values(R.plan.nodes).filter(n => n.rec).map(n => n.crafter))];
   window.__slv.setItem('ITEM_ReinforcedPlates'); $('slvRate').value = 30; window.__slv.run();
@@ -87,12 +87,18 @@ const base = await pg.evaluate(() => {
   const warn = [...document.querySelectorAll('#slvOut .warnline')].map(d => d.textContent).join(' | ');
   $('slvUpL3').click(); const l2 = $('slvUpL2').checked, mk = window.__slv.S.last.mk;
   $('slvUpEC').click(); window.__slv.setItem('ITEM_TitaniumPlates'); $('slvRate').value = 60; $('slvMode').value = 'efficiency'; window.__slv.run();
+  const R3a = window.__slv.S.last;   // chamber but no Ore Enrichment research: the enriched-ore plate recipe is still locked
+  $('slvUpOE').click(); window.__slv.run();
   const R3 = window.__slv.S.last;
-  return {c1: crs(R1), belt1: /Belt: Mk1/.test(sum1), raw2: R2.rows.filter(n => !n.rec).map(n => n.item), c3: crs(R3), warn, l2, mk};
+  window.__slv.setItem('ITEM_MagneticCoils'); $('slvRate').value = 60; window.__slv.run();
+  const mc = window.__slv.S.last.rows.find(n => n.item === 'ITEM_MagneticCoils'), mcSel = !!document.querySelector('#slvOut .slvAlt[data-item="ITEM_MagneticCoils"]');
+  return {c3a: crs(R3a), mcIn: mc.rec.i.map(x => x[0]), mcSel, c1: crs(R1), belt1: /Belt: Mk1/.test(sum1), raw2: R2.rows.filter(n => !n.rec).map(n => n.item), c3: crs(R3), warn, l2, mk};
 });
 check(!base.c1.includes('CRAFT_AdvancedAssembler') && base.belt1, 'nothing ticked: Reinforced Plates without the Advanced Assembler, Mk1 belts (' + base.c1 + ')');
 check(!base.raw2.some(i => /Enriched/.test(i)), 'Enrichment Chamber off: efficiency mode avoids enriched-ore recipes (raw ' + base.raw2 + ')');
-check(base.c3.includes('CRAFT_Enrichment'), 'Enrichment Chamber ticked: efficiency mode uses it (' + base.c3 + ')');
+check(!base.c3a.includes('CRAFT_Enrichment'), 'Enrichment Chamber alone: enriched-ore plates still need Ore Enrichment (' + base.c3a + ')');
+check(base.c3.includes('CRAFT_Enrichment'), 'Enrichment Chamber + Ore Enrichment ticked: efficiency mode uses it (' + base.c3 + ')');
+check(base.mcIn.join() === 'ITEM_NickelPlates' && !base.mcSel, 'Magnetic Coils Alt not ticked: only the base recipe, no recipe choice shown (' + base.mcIn + ')');
 check(/Needs research you have not ticked: .+\((Supercomputer|Advanced Assembler)/.test(base.warn), 'locked machine named in a warning: ' + base.warn.slice(0, 120));
 check(base.l2 && base.mk === 2, 'Logistics Mk3 ticks Mk2 too, belt tier Mk3');
 await pg.reload(); await pg.waitForFunction(() => window.__fb && window.__slv);
