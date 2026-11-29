@@ -32,7 +32,9 @@ function pcbGrid(L,only){
     const n=nfRect(b);if(n)rect({x:n.x-1,y:n.y-1,w:n.w+2,h:n.h+2},i=>res[i]=1);   // docks: belts beside a bay pull from it
   });
   let nFree=0;for(let i=0;i<N;i++)if(free[i]&&!res[i])nFree++;
-  return{L,x0,y0,W,H,N,free,res,idx,nFree,pin:new Int32Array(N),only};
+  const fl=new Uint8Array(N);A.floors.flatMap(r=>{const pr=polyRects(r.b);return pr?pr.ok:[r]}).forEach(r=>rect(r,i=>{if(free[i])fl[i]=1}));   // block floor proper: doorways, open-side strips and the elevator ring are belt-only (the game refuses machines there)
+  let nFl=0;for(let i=0;i<N;i++)if(fl[i]&&!res[i])nFl++;
+  return{L,x0,y0,W,H,N,free,res,fl,idx,nFree:nFl,pin:new Int32Array(N),only};
 }
 
 // ---- miners (Mining Drone Bays) on level L: each output port is an endless source of the bay's ore at belt speed (model.js dockBelts).
@@ -68,11 +70,22 @@ function pcbNets(R,mk,mn){
     if(!pcbPorts(b.id).length){hand.add(n.item);continue}
     const gr=n.rec.i.find(([x])=>x===n.item),o=n.rec.o[1],q=gr?gr[1]:0,nt=o-q,per=n.made/n.machines;
     byNode[n.item]=[];
-    for(let k=0;k<n.machines;k++){const I={id:inst.length,kind:"m",cls:b.id,w:b.w,h:b.h,rec:rk(n.rec),item:n.item,ins:new Set(n.rec.i.map(x=>x[0]))};inst.push(I);byNode[n.item].push(I);
+    for(let k=0;k<n.machines;k++){const I={id:inst.length,kind:"m",cls:b.id,w:b.w,h:b.h,rec:rk(n.rec),item:n.item,ins:new Set(n.rec.i.map(x=>x[0])),cap:gr?n.pmach*o/nt:n.pmach};inst.push(I);byNode[n.item].push(I);
       net(n.item).prods.push({I,amt:gr?per*o/nt:per});if(gr)net(n.item).cons.push({I,amt:per*q/nt})}   // growth: gross output, its own input fed back from the same net
     if(gr){const d=def(PCB.box),I={id:inst.length,kind:"seed",cls:PCB.box,w:d.w,h:d.h,item:n.item,n:Math.ceil(q*n.machines*2)};inst.push(I);net(n.item).seed=I}   // growth loop: a seed container (finite stock) to start it
   }
   P.edges.forEach(e=>{if(e.to==null||e.from===e.to)return;const M=byNode[e.to];if(!M)return;M.forEach(I=>net(e.from).cons.push({I,amt:e.flow/M.length}))});
+  // an item made by machines for several consumer kinds: each kind gets its own producers. On one shared trunk the kind nearest to it, running at
+  // full speed (machine counts are rounded up), starves the others. Short of machines for that: extra producers (reported), so every kind gets its share.
+  const extra=[];
+  for(const [k,N] of [...nets]){if(!N.prods.length||N.prods.some(p=>p.I.kind!=="m"||p.I.cap!==N.prods[0].I.cap)||N.cons.some(q=>q.I===N.prods[0].I||q.I.item===N.item))continue;
+    const by=new Map();N.cons.forEach(q=>{const t=q.I.kind+":"+(q.I.item||"");let l=by.get(t);if(!l)by.set(t,l=[]);l.push(q)});if(by.size<2)continue;
+    const pm=N.prods[0].I.cap,ks=[...by].map(([t,l])=>({t,l,d:l.reduce((a,q)=>a+q.amt,0)})).sort((a,b)=>b.d-a.d);ks.forEach(o=>{o.n=Math.ceil(o.d/pm-1e-9)});
+    const T=N.prods[0].I,tw=[...nets.values()].flatMap(M=>M.cons.filter(q=>q.I===T).map(q=>[M,q.amt]));
+    for(let j=ks.reduce((a,o)=>a+o.n,0)-N.prods.length;j>0;j--){const I={...T,id:inst.length,ins:T.ins};inst.push(I);byNode[T.item].push(I);N.prods.push({I,amt:pm});tw.forEach(([M,a])=>M.cons.push({I,amt:a}));extra.push(T.item)}
+    let spare=N.prods.length-ks.reduce((a,o)=>a+o.n,0);for(let i=0;spare>0;i=(i+1)%ks.length,spare--)ks[i].n++;
+    nets.delete(k);let pi=0;ks.forEach(o=>{const ps=N.prods.slice(pi,pi+o.n).map(p=>({I:p.I,amt:o.d/o.n}));nets.set(k+"#"+o.t,{item:N.item,prods:ps,cons:o.l});pi+=o.n});
+  }
   const box=n=>{const d=def(PCB.box);const I={id:inst.length,kind:n,cls:PCB.box,w:d.w,h:d.h};inst.push(I);return I};
   const sinks=(it,f)=>{if(!(f>0))return;const k=Math.ceil(Math.ceil(f/cap-1e-9)/4);for(let j=0;j<k;j++){const I=box("sink");I.item=it;net(it).cons.push({I,amt:f/k})}};
   const hin=new Map();P.edges.forEach(e=>{if(e.to!=null&&hand.has(e.to)&&!hand.has(e.from))hin.set(e.from,(hin.get(e.from)||0)+e.flow)});
@@ -81,7 +94,7 @@ function pcbNets(R,mk,mn){
     const I={id:inst.length,kind:"bay",fixed:true,cls:a.bay.b.cls,b:a.bay.b,item:a.item,assign:a.assign,x:x0,y:y0,w:Math.max(...ps.map(p=>p.x))-x0+1,h:Math.max(...ps.map(p=>p.y))-y0+1,
       pp:ps.map(p=>({key:p.key,x:p.x-p.nx-x0,y:p.y-p.ny-y0,nx:p.nx,ny:p.ny}))};inst.push(I);if(net(a.item))net(a.item).prods.push({I,amt:a.amt})});
   for(const N of nets.values()){   // shortfall (raw item, or existing capacity) = source containers, 4 belts per container at most
-    const D=N.cons.reduce((a,c)=>a+c.amt,0),Sp=N.prods.reduce((a,p)=>a+p.amt,0),df=D-Sp;
+    const D=N.cons.reduce((a,c)=>a+c.amt,0),Sp=N.prods.reduce((a,p)=>a+(p.I.kind==="m"?Math.max(p.amt,p.I.cap||0):p.amt),0),df=D-Sp;   // machines count at full speed
     if(df>1e-6){const k=Math.ceil(Math.ceil(df/cap-1e-9)/4);for(let j=0;j<k;j++){const I=box("src");I.item=N.item;N.prods.push({I,amt:df/k})}}
   }
   const g=R.item,made=P.nodes[g]&&P.nodes[g].made||0;
@@ -90,7 +103,7 @@ function pcbNets(R,mk,mn){
   inst.forEach(I=>{I.nets=[]});for(const N of nets.values())new Set([...N.prods,...N.cons,...(N.seed?[{I:N.seed}]:[])].map(x=>x.I)).forEach(I=>I.nets.push(N));
   inst.forEach(I=>{I.need=I.kind==="m"?I.ins.size+1:1});
   for(let i=inst.length-1;i>=0;i--)if(inst[i].kind==="bay"&&!inst[i].nets.length)inst.splice(i,1);   // a miner whose ore the plan no longer needs
-  return{ok:true,inst:inst.filter(I=>I.kind!=="seed"||I.nets.length),nets:[...nets.values()],cap,hand:[...hand]};
+  return{ok:true,extra,inst:inst.filter(I=>I.kind!=="seed"||I.nets.length),nets:[...nets.values()],cap,hand:[...hand]};
 }
 
 // ---- placement
@@ -99,7 +112,7 @@ function pcbPlace(G,inst,nets,rnd,gap){
   const okCell=i=>i>=0&&G.free[i]&&!G.res[i];
   const legal=(I,x,y)=>{
     for(let j=y-gap;j<y+I.h+gap;j++)for(let i=x-gap;i<x+I.w+gap;i++){const c=G.idx(i,j),inF=i>=x&&i<x+I.w&&j>=y&&j<y+I.h;
-      if(inF){if(!okCell(c))return false;if(own[c]&&own[c]!==I.id+1)return false}else if(c>=0&&own[c]&&own[c]!==I.id+1)return false}
+      if(inF){if(!okCell(c)||!G.fl[c])return false;if(own[c]&&own[c]!==I.id+1)return false}else if(c>=0&&own[c]&&own[c]!==I.id+1)return false}
     let p=0;for(const q of pcbPI(I)){const c=G.idx(x+q.x+q.nx,y+q.y+q.ny);if(okCell(c)&&!own[c])p++}
     return p>=I.need;
   };
@@ -253,6 +266,7 @@ function pcbRouter(G,inst,own,mk){
         if(s.feeder||s.end||s.zone<=mMax||s.fromUg)continue;
         if(s.kind===1&&s.arr!==s.rot)continue;   // a splitter takes its input from behind only: straight belts
         if(s.kind!==1&&s.kind!==2)continue;
+        if(!G.fl[s.c])continue;   // no splitter in a doorway
         for(const e of [(s.rot+1)&3,(s.rot+3)&3]){if(s.kind===2&&s.sides&&s.sides.has(e))continue;const x=s.c%W+DIR[e][0],y=((s.c/W)|0)+DIR[e][1];if(x<0||y<0||x>=W||y>=G.H)continue;const c=y*W+x;if(!can(c))continue;st0.push({c,a:e,g:s.kind===2?0:.5,s,e})}
       }
       P.forEach(p=>{if(spare(p)<2||(P.length>1&&p.kind!=="src"&&p.kind!=="bay"))return;freePorts(p).forEach(o=>st0.push({c:o.c,a:pcbDir(o.q.nx,o.q.ny),g:1.5,o,p}))});   // or its own belt from another port of a producer (a source container has 8; a machine shares its output over its belts)
@@ -315,7 +329,7 @@ function pcbOut(G,nt,groups,RT,mk,st){
   ms.forEach(m=>{delete m.ug});
   let a=1e9,b=-1e9,c=1e9,d=-1e9;ms.forEach(m=>{const e=dim(m);a=Math.min(a,m.x);b=Math.max(b,m.x+e.w);c=Math.min(c,m.y);d=Math.max(d,m.y+e.h)});
   const blk=new Set();ms.forEach(m=>{const f=floorAt(G.L,Math.floor(m.x/FC),Math.floor(m.y/FC));if(f)blk.add(f.id)});
-  return{ok:true,ms,hand:nt.hand,assign:asg,warn:nt.warn,stat:{machines:nt.inst.filter(I=>I.kind==="m").length,containers:nt.inst.filter(I=>I.kind!=="m"&&I.kind!=="bay").length,miners:nt.inst.filter(I=>I.kind==="bay").length,seeds:nt.inst.filter(I=>I.kind==="seed").length,belts:nb,splitters:ns,ug:nu,groups:groups.length,span:[b-a,d-c],blocks:blk.size,...st}};
+  return{ok:true,ms,hand:nt.hand,extra:nt.extra,assign:asg,warn:nt.warn,stat:{machines:nt.inst.filter(I=>I.kind==="m").length,containers:nt.inst.filter(I=>I.kind!=="m"&&I.kind!=="bay").length,miners:nt.inst.filter(I=>I.kind==="bay").length,extra:nt.extra.length,seeds:nt.inst.filter(I=>I.kind==="seed").length,belts:nb,splitters:ns,ug:nu,groups:groups.length,span:[b-a,d-c],blocks:blk.size,...st}};
 }
 // write a pcbRun result into the station (one undo step); returns the placed pieces
 function pcbApply(res,L){

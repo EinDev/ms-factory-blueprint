@@ -152,6 +152,7 @@ if(typeof document!=="undefined"&&document.getElementById("slvW")){
       const A=pcbApply(P,layer);if(!A.ok){M.textContent=A.why;toast(A.why);return}
       const s=P.stat,t=s.machines+" machines, "+(s.miners?s.miners+" miner"+(s.miners>1?"s":"")+(P.assign.length?" ("+P.assign.length+" newly set)":"")+", ":"")+s.containers+" containers, "+s.belts+" belts, "+s.splitters+" splitters, "+s.ug+" underground pieces in "+s.blocks+" block"+(s.blocks===1?"":"s")+" ("+s.span[0]+"×"+s.span[1]+" cells)"
         +(s.seeds?". Growth loop: put the seed items in the "+s.seeds+" seed container"+(s.seeds>1?"s":"")+" (pre-filled in the plan)":"")
+        +(P.extra.length?". "+P.extra.length+" extra machine"+(P.extra.length>1?"s":"")+" ("+[...new Set(P.extra)].map(plnNm).join(", ")+") so each consumer gets its full share":"")
         +(P.hand.length?". Hand-crafted in the Armoury: "+P.hand.map(plnNm).join(", ")+" (its ingredients collect in containers)":"")+". Undo removes it.";
       M.textContent="Placed "+t+(P.warn?" ⚠ "+P.warn:"");toast(P.warn?"Placed, but not enough miners":"Placed "+s.machines+" machines");
       if(document.documentElement.classList.contains("mob"))slvT(true);   // phone: the sheet would cover the result

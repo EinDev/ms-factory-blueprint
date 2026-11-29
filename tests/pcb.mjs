@@ -40,6 +40,8 @@ const run = (item, rate, mode, opts) => pg.evaluate(([item, rate, mode, opts]) =
   const occ = new Map(); S.blocks.filter(b => b.h === 0 && isM(b)).forEach(b => {const d = dim(b); for (let i = 0; i < d.w; i++) for (let j = 0; j < d.h; j++) occ.set((b.x + i) + ',' + (b.y + j), b)});
   let dangling = 0; add.filter(b => !isBelt(b) && def(b.cls).category !== 'Splitters').forEach(b => portsOf(b).forEach(p => {if (!p.en) return; const t = occ.get((p.x + p.nx) + ',' + (p.y + p.ny)); if (!t || !(isBelt(t) || def(t.cls).category === 'Splitters')) dangling++}));
   const inSel = opts.only ? add.every(b => {const f = floorAt(0, Math.floor(b.x / FC), Math.floor(b.y / FC)); const g = floorAt(0, Math.floor((b.x + 2) / FC), Math.floor((b.y + 2) / FC)); return (f && opts.only.includes(f.id)) || (g && opts.only.includes(g.id))}) : true;
+  const Ar = areas(0), door = Ar.rects.filter(r => !Ar.floors.some(f => f === r)).filter(r => !Ar.floors.some(f => r.x >= f.x && r.y >= f.y && r.x + r.w <= f.x + f.w && r.y + r.h <= f.y + f.h));
+  const inDoor = add.filter(b => !isBelt(b)).filter(b => {const d = dim(b); return door.some(r => hitR({x: b.x, y: b.y, w: d.w, h: d.h}, r))}).map(b => shortCls(b.cls) + '@' + b.x + ',' + b.y);
   const sinks = add.filter(b => b.ct && !b.ct.length);
   const want = {};
   if (P.hand.includes(item)) R.plan.edges.forEach(e => {if (e.to === item) want[e.from] = (want[e.from] || 0) + e.flow}); else want[item] = R.plan.nodes[item].made;
@@ -48,7 +50,7 @@ const run = (item, rate, mode, opts) => pg.evaluate(([item, rate, mode, opts]) =
   let s0 = {}; for (let s = 0; s < opts.warm + opts.win; s++) {simAdvance(1, 1); if (s === opts.warm - 1) s0 = stock()}
   const s1 = stock(), got = {}; Object.keys(want).forEach(k => {got[k] = Math.round(((s1[k] || 0) - (s0[k] || 0)) * 60 / opts.win * 100) / 100});
   smSet(false);
-  return {stat: P.stat, kept, bad, dangling, inSel, want, got, added: add.length, ms: P.stat.ms, warn: P.warn, assign: P.assign, rs: S.blocks.filter(b => rsOk(b.cls)).map(b => b.rs || ''), boxes: add.filter(b => b.ct).map(b => b.ct.map(c => c.item).join('') || 'sink')};
+  return {stat: P.stat, kept, bad, dangling, inSel, inDoor, want, got, added: add.length, ms: P.stat.ms, warn: P.warn, assign: P.assign, rs: S.blocks.filter(b => rsOk(b.cls)).map(b => b.rs || ''), boxes: add.filter(b => b.ct).map(b => b.ct.map(c => c.item).join('') || 'sink')};
 }, [item, rate, mode, opts]);
 
 const CASES = [
@@ -66,6 +68,7 @@ for (const [label, item, rate, mode, gw, gh] of CASES) {
   console.log('   ' + label + ' ' + JSON.stringify(r.stat) + ' got ' + JSON.stringify(r.got));
   check(r.bad === 0 && r.kept, label + ': every piece on free floor, existing blocks untouched');
   check(r.dangling === 0, label + ': no live port without a belt (' + r.dangling + ')');
+  check(!r.inDoor.length, label + ': no machine, container or splitter in a doorway (' + r.inDoor.slice(0, 4) + ')');
   const ok = Object.keys(r.want).every(k => r.got[k] >= r.want[k] * 0.95);
   check(ok, label + ': simulation delivers ' + JSON.stringify(r.got) + ' of ' + JSON.stringify(Object.fromEntries(Object.entries(r.want).map(([k, v]) => [k, Math.round(v * 100) / 100]))));
 }
