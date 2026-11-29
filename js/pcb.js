@@ -48,7 +48,8 @@ function pcbBays(L,G){
     return{b,ore:pcbOreId(b.rs),ports}}).filter(q=>q&&q.ports.length);
 }
 // raw ore demand of a plan vs the free miner ports: alloc [{bay,item,amt,assign}], short [{item,need,have,bays}] (bays = extra bays needed, 2 ports each)
-function pcbMiners(R,bays,mk){
+function pcbMiners(R,bays,mk){for(let t=0;t<mk;t++){const m=pcbMiners1(R,bays,t);if(!m.short.length)return m}return pcbMiners1(R,bays,mk)}   // slowest belt tier the miners can do it with (Mk2+ only when bays are short)
+function pcbMiners1(R,bays,mk){
   const cap=MKS[mk][1]*0.999,need=new Map();
   Object.values(R.plan.nodes).forEach(n=>{const k=n.item.slice(5).toLowerCase();if(!RSL.includes(k))return;const d=n.rate-(n.made||0);if(n.item!==R.item&&d>1e-6)need.set(n.item,d)});
   const free=bays.slice(),alloc=[],short=[];
@@ -90,12 +91,14 @@ function pcbNets(R,mk,mn){
   const sinks=(it,f)=>{if(!(f>0))return;const k=Math.ceil(Math.ceil(f/cap-1e-9)/4);for(let j=0;j<k;j++){const I=box("sink");I.item=it;net(it).cons.push({I,amt:f/k})}};
   const hin=new Map();P.edges.forEach(e=>{if(e.to!=null&&hand.has(e.to)&&!hand.has(e.from))hin.set(e.from,(hin.get(e.from)||0)+e.flow)});
   hin.forEach((f,it)=>sinks(it,f));   // hand-crafted step: its belt-made inputs are collected in containers
+  for(const N of nets.values()){if(!N.prods.length||N.prods.some(p=>p.I.kind!=="m"))continue;   // demand above the planned share (extra machines downstream): machines make up to their full speed
+    const D=N.cons.reduce((a,q)=>a+q.amt,0),Sp=N.prods.reduce((a,p)=>a+p.amt,0);if(D>Sp+1e-6&&Sp>0)N.prods.forEach(p=>{p.amt=Math.min(p.I.cap||p.amt,p.amt*D/Sp)})}
   (mn?mn.alloc:[]).forEach(a=>{const ps=a.bay.ports,x0=Math.min(...ps.map(p=>p.x)),y0=Math.min(...ps.map(p=>p.y));   // miners: fixed producers, their ports = the floor cells outside the bay ports
     const I={id:inst.length,kind:"bay",fixed:true,cls:a.bay.b.cls,b:a.bay.b,item:a.item,assign:a.assign,x:x0,y:y0,w:Math.max(...ps.map(p=>p.x))-x0+1,h:Math.max(...ps.map(p=>p.y))-y0+1,
       pp:ps.map(p=>({key:p.key,x:p.x-p.nx-x0,y:p.y-p.ny-y0,nx:p.nx,ny:p.ny}))};inst.push(I);if(net(a.item))net(a.item).prods.push({I,amt:a.amt})});
   for(const N of nets.values()){   // shortfall (raw item, or existing capacity) = source containers, 4 belts per container at most
     const D=N.cons.reduce((a,c)=>a+c.amt,0),Sp=N.prods.reduce((a,p)=>a+(p.I.kind==="m"?Math.max(p.amt,p.I.cap||0):p.amt),0),df=D-Sp;   // machines count at full speed
-    if(df>1e-6){const k=Math.ceil(Math.ceil(df/cap-1e-9)/4);for(let j=0;j<k;j++){const I=box("src");I.item=N.item;N.prods.push({I,amt:df/k})}}
+    if(df>1e-6){const k=Math.ceil(Math.ceil(df/MKS[0][1]-1e-9)/6);for(let j=0;j<k;j++){const I=box("src");I.item=N.item;N.prods.push({I,amt:df/k})}}
   }
   const g=R.item,made=P.nodes[g]&&P.nodes[g].made||0;
   if(made>0&&!hand.has(g))sinks(g,made);
@@ -160,7 +163,7 @@ function pcbPlace(G,inst,nets,rnd,gap){
 
 // ---- belt-capacity groups of a net (after placement): units of <= cap, cut along the net's widest axis
 function pcbGroups(N,cap){
-  const C=cap*0.999,cx=I=>I.x+I.w/2,cy=I=>I.y+I.h/2,all=[...N.prods,...N.cons].map(q=>q.I);
+  const C=cap+1e-6,cx=I=>I.x+I.w/2,cy=I=>I.y+I.h/2,all=[...N.prods,...N.cons].map(q=>q.I);
   const sx=Math.max(...all.map(cx))-Math.min(...all.map(cx)),sy=Math.max(...all.map(cy))-Math.min(...all.map(cy)),pr=I=>sx>=sy?cx(I)+cy(I)*.01:cy(I)+cx(I)*.01;
   const chunk=l=>l.flatMap(q=>{const n=Math.max(1,Math.ceil(q.amt/C-1e-9));return Array.from({length:n},()=>({I:q.I,amt:q.amt/n}))}).sort((a,b)=>pr(a.I)-pr(b.I));
   const P=chunk(N.prods),Q=chunk(N.cons),D=Q.reduce((a,q)=>a+q.amt,0);
@@ -177,7 +180,8 @@ function pcbGroups(N,cap){
 // ---- routing
 function pcbRouter(G,inst,own,mk){
   const N=G.N,W=G.W,piece=new Int8Array(N),rotA=new Int8Array(N),claim=new Int32Array(N),hist=new Float32Array(N),grp=new Int32Array(N);   // piece: 0 none, 1 belt, 2 splitter, 3 ug entrance, 4 ug exit
-  const ugMax=((def(PCB.ug[mk])||{}).maxApart||8)-1,used=new Map();   // used: instance id -> Set of port keys. ugMax: longest tunnel, cells entrance..exit inclusive; the game builds one cell less than the catalog maxApart (user, in game)
+  const ugLen=t=>(def(PCB.ug[t])||{}).maxApart||8,used=new Map();   // used: instance id -> Set of port keys. ugLen: longest tunnel of tier t, cells entrance..exit inclusive (Mk1 8 = 6 between, confirmed in game)
+  let ugMax=ugLen(mk);   // set per group to its own tier
   const outer=(I,q)=>G.idx(I.x+q.x+q.nx,I.y+q.y+q.ny);
   const pinPen=new Float32Array(N);inst.forEach(I=>pcbPI(I).forEach(q=>{const c=outer(I,q);if(c>=0)pinPen[c]+=1.5}));   // keep port cells for the nets that need them
   const can=c=>c>=0&&G.free[c]&&!G.res[c]&&!G.pin[c]&&!own[c]&&!piece[c]&&!claim[c];   // pin: a miner port cell, only its own net starts there
@@ -230,7 +234,7 @@ function pcbRouter(G,inst,own,mk){
       if(e){LOG.c.forEach(c=>{if(c<0)return;piece[c]=0;rotA[c]=0;grp[c]=0});LOG.p.forEach(([I,q,c,it])=>{claim[c]=0;used.get(I.id).delete(q.key);if(it!=null&&fed.get(I.id))fed.get(I.id).delete(it)});g.T=null}
       LOG=null;if(!e)break}
     return e}
-  function routeG(g,rnd,k){
+  function routeG(g,rnd,k){ugMax=ugLen(g.mk==null?mk:g.mk);
     const T=new Map(),P=[...new Map(g.prods.map(p=>[p.I.id,p.I])).values()],Q=[...new Map(g.cons.map(q=>[q.I.id,q.I])).values()];
     const d=(A,B)=>Math.abs(A.x+A.w/2-B.x-B.w/2)+Math.abs(A.y+A.h/2-B.y-B.h/2);
     const qc={x:Q.reduce((a,I)=>a+I.x+I.w/2,0)/Q.length,y:Q.reduce((a,I)=>a+I.y+I.h/2,0)/Q.length};
@@ -269,7 +273,7 @@ function pcbRouter(G,inst,own,mk){
         if(!G.fl[s.c])continue;   // no splitter in a doorway
         for(const e of [(s.rot+1)&3,(s.rot+3)&3]){if(s.kind===2&&s.sides&&s.sides.has(e))continue;const x=s.c%W+DIR[e][0],y=((s.c/W)|0)+DIR[e][1];if(x<0||y<0||x>=W||y>=G.H)continue;const c=y*W+x;if(!can(c))continue;st0.push({c,a:e,g:s.kind===2?0:.5,s,e})}
       }
-      P.forEach(p=>{if(spare(p)<2||(P.length>1&&p.kind!=="src"&&p.kind!=="bay"))return;freePorts(p).forEach(o=>st0.push({c:o.c,a:pcbDir(o.q.nx,o.q.ny),g:1.5,o,p}))});   // or its own belt from another port of a producer (a source container has 8; a machine shares its output over its belts)
+      P.forEach(p=>{if(spare(p)<(p.kind==="m"?2:1)||(P.length>1&&p.kind!=="src"&&p.kind!=="bay"))return;   /* a machine keeps a port for its inputs; a container or miner has none */freePorts(p).forEach(o=>st0.push({c:o.c,a:pcbDir(o.q.nx,o.q.ny),g:1.5,o,p}))});   // or its own belt from another port of a producer (a source container has 8; a machine shares its output over its belts)
       if(!st0.length)return"no room to split "+plnNm(g.item)+" (merges reach the end of the trunk)";
       const r=search(st0,consGoal(I,cp),bbox([I]));
       if(!r)return"no path "+plnNm(g.item)+" to "+lab(def(I.cls));
@@ -292,11 +296,13 @@ function pcbRun(R,L,mk,opts){
   const nt=pcbNets(R,mk,mn);if(!nt.ok)return nt;nt.warn=mn.short.length?pcbShortTxt(mn.short):"";
   const area=nt.inst.filter(I=>!I.fixed).reduce((a,I)=>a+(I.w+1)*(I.h+1),0);if(area>G.nFree)return{ok:false,why:"not enough free floor: the machines need about "+area+" cells, "+(G.only?"the "+G.only.length+" selected block"+(G.only.length>1?"s have ":" has ")+G.nFree+" free. Select more blocks, or none to use the whole level":"this level has "+G.nFree+" free. Add blocks or clear space")};
   let last="";
-  for(let tryN=0;tryN<(opts.tries||6);tryN++){
-    const rnd=pcbRng((opts.seed||1)*7919+tryN*104729),gap=1+(tryN>>1);
+  for(let tryN=0;tryN<(opts.tries||8);tryN++){
+    const rnd=pcbRng((opts.seed||1)*7919+tryN*104729),gap=1+((tryN%6)>>1);   // gaps 1,1,2,2,3,3 with Mk1-first lines, then 1,1 with the fewest, fastest lines
     nt.inst.forEach(I=>{if(!I.fixed)I.x=I.y=null});   // miners stay where they are
-    const pl=pcbPlace(G,nt.inst,nt.nets,rnd,gap);if(!pl.ok){last=pl.why;if(opts.log)opts.log.push('try '+tryN+' place: '+pl.why);if(gap>1)break;continue}
-    const groups=nt.nets.flatMap(N=>pcbGroups(N,nt.cap).map(g=>{if(N.seed&&g.cons.some(q=>q.I.kind==="m"&&q.I.item===N.item))g.prods.push({I:N.seed,amt:0});return g}));groups.forEach((g,i)=>{g.id=i});
+    const pl=pcbPlace(G,nt.inst,nt.nets,rnd,gap);if(!pl.ok){last=pl.why;if(opts.log)opts.log.push('try '+tryN+' place: '+pl.why);if(gap>1&&tryN<6)tryN=5;continue}   /* wider spacing does not fit: go on with the fast-line tries */
+    const capOf=t=>MKS[t][1],tierOf=f=>{for(let t=0;t<=mk;t++)if(f<=capOf(t)+1e-9)return t;return mk};
+    const netT=N=>tryN>=6?mk:tierOf(Math.max(0,...N.prods.map(p=>p.I.kind==="bay"?p.amt/p.I.pp.length:p.I.kind==="src"?0:p.amt),...N.cons.map(q=>q.I.kind==="sink"?0:q.amt)));   // Mk2+ only where one machine / port / miner needs it (tries 4+: fewer, faster lines)
+    const groups=nt.nets.flatMap(N=>pcbGroups(N,MKS[netT(N)][1]).map(g=>{g.mk=tierOf(Math.max(g.prods.reduce((a,p)=>a+p.amt,0),g.cons.reduce((a,q)=>a+q.amt,0)));if(N.seed&&g.cons.some(q=>q.I.kind==="m"&&q.I.item===N.item))g.prods.push({I:N.seed,amt:0});return g}));groups.forEach((g,i)=>{g.id=i});
     const hp=g=>{const a=[...g.prods,...g.cons].map(q=>q.I);return Math.max(...a.map(I=>I.x))-Math.min(...a.map(I=>I.x))+Math.max(...a.map(I=>I.y))-Math.min(...a.map(I=>I.y))};
     let order=groups.slice().sort((a,b)=>hp(a)-hp(b)),RT=pcbRouter(G,nt.inst,pl.own,mk),fail=null;
     for(let pass=0;pass<8;pass++){
@@ -321,9 +327,9 @@ function pcbOut(G,nt,groups,RT,mk,st){
     if(I.kind==="m")m.rec=I.rec;else if(I.kind==="src")m.ct=[{item:I.item,n:0,inf:true}];else if(I.kind==="seed")m.ct=[{item:I.item,n:I.n,inf:false}];else m.ct=[];m.role=I.kind;ms.push(m)});
   let nb=0,ns=0,nu=0;
   groups.forEach(g=>{const ug=[];g.T.forEach(s=>{const x=X(s.c),y=Y(s.c);
-    if(s.kind===2){ns++;const sides=s.sides||new Set();ms.push({cls:PCB.spl[mk],x,y,rot:s.rot,off:off(PCB.spl[mk],x,y,s.rot,p=>p.dir==="in"||(p.nx===DIR[s.rot][0]&&p.ny===DIR[s.rot][1])||[...sides].some(e=>p.nx===DIR[e][0]&&p.ny===DIR[e][1]))});return}
-    if(s.kind===3||s.kind===4){nu++;const m={cls:PCB.ug[mk],x,y,rot:s.rot,ug:s.kind};ms.push(m);ug.push({m,s});return}
-    nb++;ms.push({cls:PCB.belt[mk],x,y,rot:s.rot})});
+    const t=g.mk==null?mk:g.mk;if(s.kind===2){ns++;const sides=s.sides||new Set();ms.push({cls:PCB.spl[t],x,y,rot:s.rot,off:off(PCB.spl[t],x,y,s.rot,p=>p.dir==="in"||(p.nx===DIR[s.rot][0]&&p.ny===DIR[s.rot][1])||[...sides].some(e=>p.nx===DIR[e][0]&&p.ny===DIR[e][1]))});return}
+    if(s.kind===3||s.kind===4){nu++;const m={cls:PCB.ug[t],x,y,rot:s.rot,ug:s.kind};ms.push(m);ug.push({m,s});return}
+    nb++;ms.push({cls:PCB.belt[t],x,y,rot:s.rot})});
     // pair ug entrance -> the next exit along its direction in the same path
     ug.filter(o=>o.m.ug===3).forEach(o=>{const D=DIR[o.m.rot];for(let j=1;j<20;j++){const t=ug.find(q=>q.m.ug===4&&q.m.x===o.m.x+D[0]*j&&q.m.y===o.m.y+D[1]*j&&q.m.rot===o.m.rot&&q.s.pid===o.s.pid&&q.s.pi===o.s.pi+1);if(t){o.m.pu=ms.indexOf(t.m);t.m.pu=ms.indexOf(o.m);break}}})});
   ms.forEach(m=>{delete m.ug});

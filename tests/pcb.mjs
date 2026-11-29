@@ -42,7 +42,8 @@ const run = (item, rate, mode, opts) => pg.evaluate(([item, rate, mode, opts]) =
   const inSel = opts.only ? add.every(b => {const f = floorAt(0, Math.floor(b.x / FC), Math.floor(b.y / FC)); const g = floorAt(0, Math.floor((b.x + 2) / FC), Math.floor((b.y + 2) / FC)); return (f && opts.only.includes(f.id)) || (g && opts.only.includes(g.id))}) : true;
   const Ar = areas(0), door = Ar.rects.filter(r => !Ar.floors.some(f => f === r)).filter(r => !Ar.floors.some(f => r.x >= f.x && r.y >= f.y && r.x + r.w <= f.x + f.w && r.y + r.h <= f.y + f.h));
   const inDoor = add.filter(b => !isBelt(b)).filter(b => {const d = dim(b); return door.some(r => hitR({x: b.x, y: b.y, w: d.w, h: d.h}, r))}).map(b => shortCls(b.cls) + '@' + b.x + ',' + b.y);
-  const ugLong = ugPairs(add).filter(q => q.n > q.max - 1).map(q => q.n + '/' + q.max);   // the game builds at most maxApart-1 cells inclusive
+  const ugLong = ugPairs(add).filter(q => q.n > q.max).map(q => q.n + '/' + q.max);   // at most maxApart cells inclusive (Mk1: 8 = 6 between, confirmed in game)
+  const tiers = {}; add.filter(b => /Conveyor|Splitter|Underground/.test(b.cls)).forEach(b => {const t = /3$/.test(b.cls) ? 3 : /2$/.test(b.cls) ? 2 : 1; tiers['Mk' + t] = (tiers['Mk' + t] || 0) + 1});
   const sinks = add.filter(b => b.ct && !b.ct.length);
   const want = {};
   if (P.hand.includes(item)) R.plan.edges.forEach(e => {if (e.to === item) want[e.from] = (want[e.from] || 0) + e.flow}); else want[item] = R.plan.nodes[item].made;
@@ -51,7 +52,7 @@ const run = (item, rate, mode, opts) => pg.evaluate(([item, rate, mode, opts]) =
   let s0 = {}; for (let s = 0; s < opts.warm + opts.win; s++) {simAdvance(1, 1); if (s === opts.warm - 1) s0 = stock()}
   const s1 = stock(), got = {}; Object.keys(want).forEach(k => {got[k] = Math.round(((s1[k] || 0) - (s0[k] || 0)) * 60 / opts.win * 100) / 100});
   smSet(false);
-  return {stat: P.stat, kept, bad, dangling, inSel, inDoor, ugLong, want, got, added: add.length, ms: P.stat.ms, warn: P.warn, assign: P.assign, rs: S.blocks.filter(b => rsOk(b.cls)).map(b => b.rs || ''), boxes: add.filter(b => b.ct).map(b => b.ct.map(c => c.item).join('') || 'sink')};
+  return {stat: P.stat, tiers, kept, bad, dangling, inSel, inDoor, ugLong, want, got, added: add.length, ms: P.stat.ms, warn: P.warn, assign: P.assign, rs: S.blocks.filter(b => rsOk(b.cls)).map(b => b.rs || ''), boxes: add.filter(b => b.ct).map(b => b.ct.map(c => c.item).join('') || 'sink')};
 }, [item, rate, mode, opts]);
 
 const CASES = [
@@ -66,15 +67,28 @@ for (const [label, item, rate, mode, gw, gh] of CASES) {
   await setup(gw, gh);
   const r = await run(item, rate, mode, {warm: 1200, win: 1200});
   if (r.why) { check(false, label + ': ' + r.why); continue }
-  console.log('   ' + label + ' ' + JSON.stringify(r.stat) + ' got ' + JSON.stringify(r.got));
+  console.log('   ' + label + ' ' + JSON.stringify(r.stat) + ' tiers ' + JSON.stringify(r.tiers) + ' got ' + JSON.stringify(r.got));
   check(r.bad === 0 && r.kept, label + ': every piece on free floor, existing blocks untouched');
   check(r.dangling === 0, label + ': no live port without a belt (' + r.dangling + ')');
-  check(!r.ugLong.length, label + ': every underground at most maxApart-1 cells long (' + r.ugLong.slice(0, 4) + ')');
+  check(!r.ugLong.length, label + ': every underground at most maxApart cells long (Mk1: 6 between) (' + r.ugLong.slice(0, 4) + ')');
   check(!r.inDoor.length, label + ': no machine, container or splitter in a doorway (' + r.inDoor.slice(0, 4) + ')');
   const ok = Object.keys(r.want).every(k => r.got[k] >= r.want[k] * 0.95);
   check(ok, label + ': simulation delivers ' + JSON.stringify(r.got) + ' of ' + JSON.stringify(Object.fromEntries(Object.entries(r.want).map(([k, v]) => [k, Math.round(v * 100) / 100]))));
 }
 
+if (!flt || flt.test('tier')) {
+  // Logistics Mk2 unlocked: Mk2 pieces only on lines over 60/min
+  const tier = (item, rate) => pg.evaluate(([item, rate]) => {const R = solverRun(item, rate, 1, 'resources', {}), P = pcbRun(R, 0, 1, {seed: 2}); if (!P.ok) return {why: P.why};
+    const c = {}; P.ms.filter(m => /Conveyor|Splitter|Underground/.test(m.cls)).forEach(m => {const t = /2$/.test(m.cls) ? 'Mk2' : 'Mk1'; c[t] = (c[t] || 0) + 1}); return c}, [item, rate]);
+  await setup(3, 3); const a = await tier('ITEM_Capacitor', 10);
+  check(!a.why && a.Mk1 > 0 && !a.Mk2, 'Mk2 unlocked, no line over 60/min: all Mk1 (' + JSON.stringify(a) + ')');
+  await setup(4, 4); const b = await tier('ITEM_HullPlates', 120);
+  check(!b.why && b.Mk1 > 0 && !b.Mk2, 'Hull Plates 120: every line fits Mk1, so no Mk2 (' + JSON.stringify(b) + ')');
+  // throughput need: one nickel bay must deliver 140/min (2 ports), more than two Mk1 belts: its lines go Mk2, the rest stays Mk1
+  await setup(4, 4, [{name: 'BPO_MiningDroneBayBlock', x: 8, y: 0, rot: 0, rs: 'nickelore'}, {name: 'BPO_MiningDroneBayBlock', x: 8, y: 2, rot: 0, rs: 'titaniumore'}]);
+  const c = await tier('ITEM_Capacitor', 70);
+  check(!c.why && c.Mk2 > 0 && c.Mk1 > 0, 'scarce miner (140/min from 2 ports): Mk2 on its lines, Mk1 elsewhere (' + JSON.stringify(c) + ')');
+}
 if (!flt || flt.test('miners')) {
   // A: bay set to nickel ore (kept), an unset bay (gets titanium ore), a bay set to silica (not needed: never switched, never used)
   const bay = (x, y, rot, rs) => ({name: 'BPO_MiningDroneBayBlock', x, y, rot, ...(rs ? {rs} : {})});
