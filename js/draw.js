@@ -452,9 +452,9 @@ const linksC=L=>{if(!LKP)return links(L);if(!LKC||LKC.L!==L||LKC.k!==PK)LKC={L,k
 // pts (optional) = the drawn polyline: centre, offset start, offset end, centre (the tunnel runs beside the belt direction line, see ugSide)
 function ugLine(a,b,s,over,pv,col,pts){
   pts=pts||[a,b];cx.save();cx.lineCap="round";cx.lineJoin="round";cx.beginPath();cx.moveTo(pts[0][0],pts[0][1]);pts.slice(1).forEach(p=>cx.lineTo(p[0],p[1]));
-  cx.strokeStyle="rgba(0,0,0,.55)";cx.lineWidth=Math.max(3,s*.14)+2;cx.stroke();
-  cx.setLineDash(pv?[2,Math.max(4,s*.2)]:[Math.max(4,s*.3),Math.max(3,s*.2)]);cx.strokeStyle=over?"hsl(0,85%,65%)":col||(pv?"hsl(215,95%,62%)":"hsl(190,90%,72%)");cx.lineWidth=Math.max(2,s*.1);cx.stroke();
-  if(pts.length>2&&!pv){const p=pts[1],q=pts[pts.length-2],mx=(p[0]+q[0])/2,my=(p[1]+q[1])/2,an=Math.atan2(q[1]-p[1],q[0]-p[0]),r=Math.max(4,s*.16),co=Math.cos(an),si=Math.sin(an);   // arrowhead mid-tunnel: its direction
+  const lw=pts.length>2?Math.max(1.5,s*.06):Math.max(2,s*.1);cx.strokeStyle="rgba(0,0,0,.55)";cx.lineWidth=lw+(pts.length>2?1.5:Math.max(1,s*.04)+2);cx.stroke();   /* offset tunnels: thinner, so the outer tracks fit in the cell */
+  cx.setLineDash(pv?[2,Math.max(4,s*.2)]:[Math.max(4,s*.3),Math.max(3,s*.2)]);cx.strokeStyle=over?"hsl(0,85%,65%)":col||(pv?"hsl(215,95%,62%)":"hsl(190,90%,72%)");cx.lineWidth=lw;cx.stroke();
+  if(pts.length>2&&!pv){const p=pts[1],q=pts[pts.length-2],mx=(p[0]+q[0])/2,my=(p[1]+q[1])/2,an=Math.atan2(q[1]-p[1],q[0]-p[0]),r=Math.max(3,Math.min(s*.1,8)),co=Math.cos(an),si=Math.sin(an);   // arrowhead mid-tunnel: its direction
     cx.setLineDash([]);cx.beginPath();cx.moveTo(mx+r*co,my+r*si);cx.lineTo(mx-r*co+.7*r*si,my-r*si-.7*r*co);cx.lineTo(mx-r*co-.7*r*si,my-r*si+.7*r*co);cx.closePath();
     cx.lineWidth=2;cx.strokeStyle="rgba(0,0,0,.6)";cx.stroke();cx.fillStyle=over?"hsl(0,85%,65%)":col||"hsl(190,90%,72%)";cx.fill()}
   if(col){cx.setLineDash([]);cx.fillStyle=col;(pts.length>2?[pts[1],pts[pts.length-2]]:[a,b]).forEach(p=>{cx.beginPath();cx.arc(p[0],p[1],Math.max(3,s*.12),0,7);cx.fill()})}   // overlapping pair: coloured ends
@@ -473,7 +473,7 @@ function ugDrawList(){const L=lyBlocks();if(L.ugd)return L.ugd;
   L.ugs=new Map();out.forEach(z=>{L.ugs.set(z.q.u.id,z.side);L.ugs.set(z.q.t.id,z.side)});
   return L.ugd=out.map(z=>({q:z.q,k:z.tk?z.tk:-1,side:z.side}))}
 const ugSide=id=>{const L=lyBlocks();if(!L.ugs)ugDrawList();return L.ugs.get(id)||-1};
-const ugPts=(a,b,rot,side,s)=>{const[dx]=DIR[rot&3],o=side*s*(.24+.14*(Math.abs(side)-1)),f=p=>dx?[p[0],p[1]+o]:[p[0]+o,p[1]];return[a,f(a),f(b),b]};
+const ugPts=(a,b,rot,side,s)=>{const[dx]=DIR[rot&3],o=Math.sign(side)*s*Math.min(.4,.16+.12*(Math.abs(side)-1)),   /* every track stays inside its row of cells (max 0.4 of a cell from the centre) */f=p=>dx?[p[0],p[1]+o]:[p[0]+o,p[1]];return[a,f(a),f(b),b]};
 function drawUG(s){
   if(s<ARROW_MIN_S||LOWD())return;   // zoomed out: same threshold as the belt arrows
   const c=b=>[V.ox+(b.x+.5)*s,V.oy+(b.y+.5)*s];
