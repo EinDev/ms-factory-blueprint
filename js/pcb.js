@@ -177,7 +177,7 @@ function pcbGroups(N,cap){
 // ---- routing
 function pcbRouter(G,inst,own,mk){
   const N=G.N,W=G.W,piece=new Int8Array(N),rotA=new Int8Array(N),claim=new Int32Array(N),hist=new Float32Array(N),grp=new Int32Array(N);   // piece: 0 none, 1 belt, 2 splitter, 3 ug entrance, 4 ug exit
-  const ugMax=(def(PCB.ug[mk])||{}).maxApart||8,used=new Map();   // used: instance id -> Set of port keys
+  const ugMax=((def(PCB.ug[mk])||{}).maxApart||8)-1,used=new Map();   // used: instance id -> Set of port keys. ugMax: longest tunnel, cells entrance..exit inclusive; the game builds one cell less than the catalog maxApart (user, in game)
   const outer=(I,q)=>G.idx(I.x+q.x+q.nx,I.y+q.y+q.ny);
   const pinPen=new Float32Array(N);inst.forEach(I=>pcbPI(I).forEach(q=>{const c=outer(I,q);if(c>=0)pinPen[c]+=1.5}));   // keep port cells for the nets that need them
   const can=c=>c>=0&&G.free[c]&&!G.res[c]&&!G.pin[c]&&!own[c]&&!piece[c]&&!claim[c];   // pin: a miner port cell, only its own net starts there
@@ -200,7 +200,7 @@ function pcbRouter(G,inst,own,mk){
         const x=c%W+DIR[e][0],y=((c/W)|0)+DIR[e][1];if(x<0||y<0||x>=W||y>=G.H)continue;const n2=y*W+x;if(!can(n2))continue;
         const k2=n2*8+e,g2=g+1+(e!==a?.35:0)+hist[n2]+pinPen[n2];if(stamp[k2]!==st||g2<gS[k2]){stamp[k2]=st;gS[k2]=g2;par[k2]=k;mv[k2]=0;hpush(g2+h(n2),k2)}}
       if(!f&&par[k]>=0&&mv[k]===0){   // underground: entrance at c (arrived straight), exit 2..max-1 cells ahead
-        for(let j=2;j<ugMax;j++){const x=c%W+DIR[a][0]*j,y=((c/W)|0)+DIR[a][1]*j;if(x<0||y<0||x>=W||y>=G.H)break;const n2=y*W+x;if(!can(n2))continue;
+        for(let j=2;j<ugMax;j++){   /* exit j cells ahead: j+1 <= ugMax cells inclusive */const x=c%W+DIR[a][0]*j,y=((c/W)|0)+DIR[a][1]*j;if(x<0||y<0||x>=W||y>=G.H)break;const n2=y*W+x;if(!can(n2))continue;
           const k2=n2*8+a+4,g2=g+3+.25*j+hist[n2];if(stamp[k2]!==st||g2<gS[k2]){stamp[k2]=st;gS[k2]=g2;par[k2]=k;mv[k2]=1;hpush(g2+h(n2),k2)}}}
     }
     if(!best)return null;
