@@ -45,7 +45,7 @@ function drawLinks(s){
       if(merge){cx.beginPath();cx.arc(b[0],b[1],Math.max(3,s*.18),0,7);cx.stroke()}
       const e=BNK.load.get(u.id);if(e&&e.mixed)mixMark((a[0]+b[0])/2,(a[1]+b[1])/2,s)});
     cx.setLineDash([4,3]);cx.lineWidth=lw;
-    if(s>=ARROW_MIN_S)K.ug.forEach(({u,t})=>{const{a,b,g}=seg(u,t);cx.strokeStyle=g;cx.beginPath();cx.moveTo(a[0],a[1]);cx.lineTo(b[0],b[1]);cx.stroke();
+    if(s>=ARROW_MIN_S)K.ug.forEach(({u,t})=>{const{a,b,g}=seg(u,t),P=ugPts(a,b,u.rot,ugSide(u.id),s);cx.strokeStyle=g;cx.beginPath();cx.moveTo(P[0][0],P[0][1]);P.slice(1).forEach(p=>cx.lineTo(p[0],p[1]));cx.stroke();
       const e=BNK.load.get(u.id);if(e&&e.mixed){cx.setLineDash([]);mixMark((a[0]+b[0])/2,(a[1]+b[1])/2,s);cx.setLineDash([4,3])}});
     cx.setLineDash([]);
   }
@@ -62,7 +62,7 @@ function drawLinks(s){
   const COL=["rgba(120,220,240,.9)","hsl(150,60%,58%)"];
   [0,1].forEach(k=>{cx.strokeStyle=COL[k];cx.fillStyle=COL[k];cx.lineWidth=k?lw+1.5:lw;cx.stroke(P[k]);cx.fill(HD[k])});
   cx.setLineDash([4,3]);cx.strokeStyle="hsl(210,80%,72%)";cx.lineWidth=lw;
-  if(s>=ARROW_MIN_S)K.ug.forEach(({u,t})=>{const a=c(u.x,u.y),b=c(t.x,t.y);cx.beginPath();cx.moveTo(a[0],a[1]);cx.lineTo(b[0],b[1]);cx.stroke()});
+  if(s>=ARROW_MIN_S)K.ug.forEach(({u,t})=>{const P=ugPts(c(u.x,u.y),c(t.x,t.y),u.rot,ugSide(u.id),s);cx.beginPath();cx.moveTo(P[0][0],P[0][1]);P.slice(1).forEach(p=>cx.lineTo(p[0],p[1]));cx.stroke()});
   cx.setLineDash([]);
   }
   K.off.forEach(e=>{const p=e.port,a=c(p.x,p.y);cx.strokeStyle="rgba(255,90,90,.5)";cx.lineWidth=lw;cx.beginPath();cx.moveTo(a[0]+p.nx*.5*s,a[1]+p.ny*.5*s);cx.lineTo(a[0]+p.nx*.85*s,a[1]+p.ny*.85*s);cx.stroke()});
@@ -448,26 +448,33 @@ function paintFloorBase(s){
 }
 let LKC=null,LKP=false,PK="";   // links() cache persists across paints, keyed by layer + block-set key
 const linksC=L=>{if(!LKP)return links(L);if(!LKC||LKC.L!==L||LKC.k!==PK)LKC={L,k:PK,K:links(L)};return LKC.K};
-// underground belt tunnel: thin dashed line (dark halo + light core) entrance centre -> exit centre; the gap cells stay free
-function ugLine(a,b,s,over,pv,col){
-  cx.save();cx.lineCap="round";cx.beginPath();cx.moveTo(a[0],a[1]);cx.lineTo(b[0],b[1]);
+// underground belt tunnel: thin dashed line (dark halo + light core) entrance centre -> exit centre; the gap cells stay free.
+// pts (optional) = the drawn polyline: centre, offset start, offset end, centre (the tunnel runs beside the belt direction line, see ugSide)
+function ugLine(a,b,s,over,pv,col,pts){
+  pts=pts||[a,b];cx.save();cx.lineCap="round";cx.lineJoin="round";cx.beginPath();cx.moveTo(pts[0][0],pts[0][1]);pts.slice(1).forEach(p=>cx.lineTo(p[0],p[1]));
   cx.strokeStyle="rgba(0,0,0,.55)";cx.lineWidth=Math.max(3,s*.14)+2;cx.stroke();
   cx.setLineDash(pv?[2,Math.max(4,s*.2)]:[Math.max(4,s*.3),Math.max(3,s*.2)]);cx.strokeStyle=over?"hsl(0,85%,65%)":col||(pv?"hsl(215,95%,62%)":"hsl(190,90%,72%)");cx.lineWidth=Math.max(2,s*.1);cx.stroke();
-  if(col){cx.setLineDash([]);cx.fillStyle=col;[a,b].forEach(p=>{cx.beginPath();cx.arc(p[0],p[1],Math.max(3,s*.12),0,7);cx.fill()})}   // overlapping pair: coloured ends
+  if(col){cx.setLineDash([]);cx.fillStyle=col;(pts.length>2?[pts[1],pts[pts.length-2]]:[a,b]).forEach(p=>{cx.beginPath();cx.arc(p[0],p[1],Math.max(3,s*.12),0,7);cx.fill()})}   // overlapping pair: coloured ends
   cx.restore();
 }
 // all underground pairs of the block set + the overlap index of each (found once per block set; drawing only culls)
 function ugDrawList(){const L=lyBlocks();if(L.ugd)return L.ugd;
   const ps=ugPairs(L.v),sp=ps.map(q=>{const[dx]=DIR[q.u.rot];return[Math.min(dx?q.u.x:q.u.y,dx?q.t.x:q.t.y),Math.max(dx?q.u.x:q.u.y,dx?q.t.x:q.t.y),[q.u.cls,q.u.rot,dx?q.u.y:q.u.x].join("|")]}),by=new Map();
   sp.forEach((z,i)=>(by.get(z[2])||by.set(z[2],[]).get(z[2])).push(i));
-  return L.ugd=ps.map((q,i)=>{const g=by.get(sp[i][2]).filter(j=>sp[j][0]<=sp[i][1]&&sp[i][0]<=sp[j][1]);return{q,k:g.length>1?g.sort((x,y)=>x-y).indexOf(i):-1}})}
+  L.ugs=new Map();
+  return L.ugd=ps.map((q,i)=>{const g=by.get(sp[i][2]).filter(j=>sp[j][0]<=sp[i][1]&&sp[i][0]<=sp[j][1]),k=g.length>1?g.sort((x,y)=>x-y).indexOf(i):-1;
+    const side=k<0?-1:(k%2?1:-1)*(1+(k>>1));L.ugs.set(q.u.id,side);L.ugs.set(q.t.id,side);return{q,k,side}})}
+// a tunnel is drawn beside the belt direction line (cell centres), not on it: side -1 = over (left of a vertical one), +1 = under (right);
+// two tunnels sharing a stretch of the same line: one over, one under; more: further out. Returns the offset polyline centre -> beside -> beside -> centre.
+const ugSide=id=>{const L=lyBlocks();if(!L.ugs)ugDrawList();return L.ugs.get(id)||-1};
+const ugPts=(a,b,rot,side,s)=>{const[dx]=DIR[rot&3],o=side*s*(.24+.14*(Math.abs(side)-1)),f=p=>dx?[p[0],p[1]+o]:[p[0]+o,p[1]];return[a,f(a),f(b),b]};
 function drawUG(s){
   if(s<ARROW_MIN_S||LOWD())return;   // zoomed out: same threshold as the belt arrows
   const c=b=>[V.ox+(b.x+.5)*s,V.oy+(b.y+.5)*s];
-  ugDrawList().forEach(({q,k})=>{const a=c(q.u),b=c(q.t);if(!vis(Math.min(a[0],b[0])-s,Math.min(a[1],b[1])-s,Math.abs(a[0]-b[0])+2*s,Math.abs(a[1]-b[1])+2*s))return;
-    if(k<0){ugLine(a,b,s,q.n>q.max);return}
-    const [dx]=DIR[q.u.rot],o=(k%3-1)*s*.14,f=p=>dx?[p[0],p[1]+o]:[p[0]+o,p[1]];   // pairs whose spans overlap on one line get distinct colours + a small sideways offset
-    ugLine(f(a),f(b),s,q.n>q.max,false,"hsl("+(k*95+20)%360+",90%,62%)")});
+  ugDrawList().forEach(({q,k,side})=>{const a=c(q.u),b=c(q.t);if(!vis(Math.min(a[0],b[0])-s,Math.min(a[1],b[1])-s,Math.abs(a[0]-b[0])+2*s,Math.abs(a[1]-b[1])+2*s))return;
+    const pts=ugPts(a,b,q.u.rot,side,s);
+    if(k<0){ugLine(a,b,s,q.n>q.max,false,null,pts);return}
+    ugLine(a,b,s,q.n>q.max,false,"hsl("+(k*95+20)%360+",90%,62%)",pts)});   // pairs whose spans overlap on one line: distinct colours, one over and one under the belt line
 }
 // Layout view: a block spanning several levels (catalog `levels`) shows on every level it covers
 const lvDist=b=>layer<b.h?b.h-layer:Math.max(0,layer-(b.h+lvl(b)-1));   // levels between the viewed level and the nearest level the block covers (ghost layers count a tall block from its nearest storey)
