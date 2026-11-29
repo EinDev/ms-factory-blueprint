@@ -45,7 +45,7 @@ function simInit(o={}){
     const cat=(def(m.cls)||{}).category;
     if(cat==="Splitters"||cat==="Balancers"){let r=Z.R.get(m.id);if(!r){r={m,id:m.id,ins:[],outs:[],rr:0};Z.R.set(m.id,r);
         const v=((def(m.cls)||{}).speed||{}).itemsPerMin;Z.rate.set(m.id,v?v/60*capMul:Infinity)}
-      if(into&&p.dir!=="out"){r.ins.push({belt:e.b,c});add(Z.rI,c,r)}else if(!into&&p.dir!=="in")r.outs.push({belt:e.b,c});return}
+      if(into&&p.dir!=="out"){r.ins.push({belt:e.b,c});add(Z.rI,c,r)}else if(!into&&p.dir!=="in")r.outs.push({belt:e.b,c,pr:!!p.pr});return}   // pr: the priority output (b.pr)
     const M=Z.M.get(m.id);if(!M)return;
     if(into)add(Z.mS,c,{M,belt:e.b});else M.pb.push({belt:e.b,c});
   });
@@ -71,7 +71,8 @@ function simRoute(c,item,eb,src,vis){
     const ib=r.ins.find(q=>q.c===c&&dn.has(q.belt.id));
     if(!ib||!r.outs.length||vis.has(r.id)||!simOk(r.id))continue;
     vis.add(r.id);let res=null;
-    for(let k=0;k<r.outs.length&&!res;k++){const j=(r.rr+k)%r.outs.length,o=r.outs[j],sub=o.sink?[]:simRoute(o.c,item,o.belt.id,src,vis);
+    const jp=r.outs.findIndex(o=>o.pr),n=r.outs.length;   // priority output first (game rule, as the estimate's splitShare); the rest round robin
+    for(let k=0;k<n&&!res;k++){const j=jp<0?(r.rr+k)%n:k?(()=>{const l=[...Array(n).keys()].filter(i=>i!==jp);return l[(r.rr+k-1)%l.length]})():jp,o=r.outs[j],sub=o.sink?[]:simRoute(o.c,item,o.belt.id,src,vis);
       if(sub)res=[{c,eb,xb:ib.belt.id,rt:r,j,ob:o.belt&&o.belt.id}].concat(sub)}
     vis.delete(r.id);if(res)return res;
   }

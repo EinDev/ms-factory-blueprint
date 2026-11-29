@@ -181,7 +181,10 @@ function pcbGroups(N,cap){
 function pcbRouter(G,inst,own,mk){
   const N=G.N,W=G.W,piece=new Int8Array(N),rotA=new Int8Array(N),claim=new Int32Array(N),hist=new Float32Array(N),grp=new Int32Array(N);   // piece: 0 none, 1 belt, 2 splitter, 3 ug entrance, 4 ug exit
   const ugLen=t=>(def(PCB.ug[t])||{}).maxApart||8,used=new Map();   // used: instance id -> Set of port keys. ugLen: longest tunnel of tier t, cells entrance..exit inclusive (Mk1 8 = 6 between, confirmed in game)
-  let ugMax=ugLen(mk);   // set per group to its own tier
+  // route cost in conveyor-belt units from the catalog build cost (items per piece): a tunnel (2 pieces) costs what ~20 belts cost (Mk1: 8 motors + 2 frames each)
+  const pcost=c=>((def(c)||{}).cost||[]).reduce((a,x)=>a+x[1],0)||1,UGW=globalThis.PCB_UGW==null?.5:globalThis.PCB_UGW;   // tunnels at half their material price: ~30% less material than the old flat cost, same footprint (tests/pcb_bench.mjs)
+  const ugCost=t=>UGW*2*pcost(PCB.ug[t])/pcost(PCB.belt[t]);
+  let ugMax=ugLen(mk),UGC=ugCost(mk),BUD=400000;   // set per group to its own tier; BUD: search budget (states), smaller on a group's retries
   const outer=(I,q)=>G.idx(I.x+q.x+q.nx,I.y+q.y+q.ny);
   const pinPen=new Float32Array(N);inst.forEach(I=>pcbPI(I).forEach(q=>{const c=outer(I,q);if(c>=0)pinPen[c]+=1.5}));   // keep port cells for the nets that need them
   const can=c=>c>=0&&G.free[c]&&!G.res[c]&&!G.pin[c]&&!own[c]&&!piece[c]&&!claim[c];   // pin: a miner port cell, only its own net starts there
@@ -194,18 +197,18 @@ function pcbRouter(G,inst,own,mk){
   // A*: starts [{c,a,info}] (a = arrival dir), goal(c,a,forced) -> {cost,info}|null for a terminal at c; bbox heuristic
   function search(starts,goal,hb){
     st++;hn=0;const goalAt=new Map();let best=null;
-    const h=c=>{const x=c%W,y=(c/W)|0;return Math.max(0,hb.x0-x,x-hb.x1)+Math.max(0,hb.y0-y,y-hb.y1)};
+    const HW=globalThis.PCB_HW==null?1:globalThis.PCB_HW,h=c=>{const x=c%W,y=(c/W)|0;return HW*(Math.max(0,hb.x0-x,x-hb.x1)+Math.max(0,hb.y0-y,y-hb.y1))};   // HW > 1 = weighted A* (greedier); 1 measured best
     starts.forEach((s,i)=>{const k=s.c*8+s.a;if(stamp[k]===st&&gS[k]<=s.g)return;stamp[k]=st;gS[k]=s.g;par[k]=-1-i;mv[k]=0;hpush(s.g+h(s.c),k)});
     let n=0;
     while(hn){const k=hpop(),c=(k/8)|0,a=k&3,f=(k>>2)&1,g=gS[k];
-      if(best&&g+h(c)>=best.cost)break;if(++n>400000)break;
+      if(best&&g+h(c)>=best.cost)break;if(++n>BUD)break;
       const t=goal(c,a,f,g===0&&par[k]<0);if(t&&(!best||g+t.cost<best.cost))best={k,cost:g+t.cost,info:t.info};
       for(let e=0;e<4;e++){if(f&&e!==a)continue;if(e===((a+2)&3)&&par[k]>=0)continue;
         const x=c%W+DIR[e][0],y=((c/W)|0)+DIR[e][1];if(x<0||y<0||x>=W||y>=G.H)continue;const n2=y*W+x;if(!can(n2))continue;
         const k2=n2*8+e,g2=g+1+(e!==a?.35:0)+hist[n2]+pinPen[n2];if(stamp[k2]!==st||g2<gS[k2]){stamp[k2]=st;gS[k2]=g2;par[k2]=k;mv[k2]=0;hpush(g2+h(n2),k2)}}
       if(!f&&par[k]>=0&&mv[k]===0){   // underground: entrance at c (arrived straight), exit 2..max-1 cells ahead
         for(let j=2;j<ugMax;j++){   /* exit j cells ahead: j+1 <= ugMax cells inclusive */const x=c%W+DIR[a][0]*j,y=((c/W)|0)+DIR[a][1]*j;if(x<0||y<0||x>=W||y>=G.H)break;const n2=y*W+x;if(!can(n2))continue;
-          const k2=n2*8+a+4,g2=g+3+.25*j+hist[n2];if(stamp[k2]!==st||g2<gS[k2]){stamp[k2]=st;gS[k2]=g2;par[k2]=k;mv[k2]=1;hpush(g2+h(n2),k2)}}}
+          const k2=n2*8+a+4,g2=g+UGC+.05*j+hist[n2];if(stamp[k2]!==st||g2<gS[k2]){stamp[k2]=st;gS[k2]=g2;par[k2]=k;mv[k2]=1;hpush(g2+h(n2),k2)}}}
     }
     if(!best)return null;
     const path=[];let k=best.k;while(k>=0){path.push({c:(k/8)|0,a:k&3,ug:mv[k]===1});const p=par[k];if(p<0){path.si=-1-p;break}k=p}
@@ -234,7 +237,7 @@ function pcbRouter(G,inst,own,mk){
       if(e){LOG.c.forEach(c=>{if(c<0)return;piece[c]=0;rotA[c]=0;grp[c]=0});LOG.p.forEach(([I,q,c,it])=>{claim[c]=0;used.get(I.id).delete(q.key);if(it!=null&&fed.get(I.id))fed.get(I.id).delete(it)});g.T=null}
       LOG=null;if(!e)break}
     return e}
-  function routeG(g,rnd,k){ugMax=ugLen(g.mk==null?mk:g.mk);
+  function routeG(g,rnd,k){BUD=k?(globalThis.PCB_BUD||35000):400000;   /* a group's retries search less (dead-end searches were 75% of the work) */ugMax=ugLen(g.mk==null?mk:g.mk);UGC=Math.max(3,ugCost(g.mk==null?mk:g.mk)*(k?.5:1));   /* retry of a group: tunnels half price */
     const T=new Map(),P=[...new Map(g.prods.map(p=>[p.I.id,p.I])).values()],Q=[...new Map(g.cons.map(q=>[q.I.id,q.I])).values()];
     const d=(A,B)=>Math.abs(A.x+A.w/2-B.x-B.w/2)+Math.abs(A.y+A.h/2-B.y-B.h/2);
     const qc={x:Q.reduce((a,I)=>a+I.x+I.w/2,0)/Q.length,y:Q.reduce((a,I)=>a+I.y+I.h/2,0)/Q.length};
@@ -247,11 +250,11 @@ function pcbRouter(G,inst,own,mk){
     if(!r0)return"no path "+plnNm(g.item)+" "+lab(def(p0.cls))+" -> "+lab(def(c0.cls));
     claimPort(p0,r0.start.o.q,r0.start.o.c);claimPort(c0,r0.info.q,r0.path[r0.path.length-1].c,g.item);
     const L0=r0.path.length,tr=lay(r0.path,r0.info.r,g,i=>i);tr.forEach(s=>T.set(s.c,{...s,trunk:true,end:s.pi===0||s.pi===L0-1}));
-    let mMax=-1;
-    // fan-in: every other producer merges from the side into the trunk (or a feeder) upstream of the last 2 trunk cells
-    for(const I of P.slice(1)){
+    let mMax=-1,sMin=1e9;   // mMax: furthest trunk cell a producer joined; sMin: first trunk cell turned into a splitter (split-first order)
+    // fan-in: every other producer merges from the side into the trunk (or a feeder) upstream of every split
+    const doMerges=()=>{for(const I of P.slice(1)){
       const sp=freePorts(I);if(!sp.length)return"no free port on "+lab(def(I.cls));
-      const lim=Q.length>1?L0-3:L0-1;if(lim<0)return"trunk too short to merge "+plnNm(g.item);   // one consumer: no split needed, merges may join anywhere
+      const lim=sMin<1e9?Math.min(L0-2,sMin-1):Q.length>1?(k<2?Math.min(L0-3,Math.ceil(L0*.6)):L0-3):L0-1;if(lim<0)return"trunk too short to merge "+plnNm(g.item);   // one consumer: no split needed, merges may join anywhere; several: first tries keep merges in the first 60% of the trunk so its end stays free for splits
       const tg=[...T.values()].filter(s=>s.kind===1&&s.zone<=lim);if(!tg.length)return"nothing to merge into";
       const tm=new Map(tg.map(s=>[s.c,s]));
       const goal=(c,a,f,first)=>{let b=null;for(let e=0;e<4;e++){if(f&&e!==a)continue;if(!first&&e===((a+2)&3))continue;const x=c%W+DIR[e][0],y=((c/W)|0)+DIR[e][1];if(x<0||y<0||x>=W||y>=G.H)continue;
@@ -262,26 +265,33 @@ function pcbRouter(G,inst,own,mk){
       claimPort(I,r.start.o.q,r.start.o.c);const z=r.info.s.zone;mMax=Math.max(mMax,z);
       lay(r.path,r.info.e,g,z).forEach(s=>T.set(s.c,{...s,feeder:true,end:s.pi===0}));
     }
+    return null};
     // fan-out: every other consumer branches off a trunk/branch belt downstream of every merge; that belt becomes a splitter
-    for(const I of Q.slice(1)){
+    const doSplits=()=>{for(const I of Q.slice(1)){
       const cp=freePorts(I);if(!cp.length)return"no free port on "+lab(def(I.cls));
       const st0=[];
       for(const s of T.values()){
         if(s.feeder||s.end||s.zone<=mMax||s.fromUg)continue;
-        if(s.kind===1&&s.arr!==s.rot)continue;   // a splitter takes its input from behind only: straight belts
+        if(s.kind===1&&s.arr==null)continue;   // a splitter takes its input from behind: it faces the way the belt arrives (sr); on a corner the trunk leaves by a side port
         if(s.kind!==1&&s.kind!==2)continue;
         if(!G.fl[s.c])continue;   // no splitter in a doorway
-        for(const e of [(s.rot+1)&3,(s.rot+3)&3]){if(s.kind===2&&s.sides&&s.sides.has(e))continue;const x=s.c%W+DIR[e][0],y=((s.c/W)|0)+DIR[e][1];if(x<0||y<0||x>=W||y>=G.H)continue;const c=y*W+x;if(!can(c))continue;st0.push({c,a:e,g:s.kind===2?0:.5,s,e})}
+        const sr=s.kind===2?s.sr:s.arr;for(const e of [sr,(sr+1)&3,(sr+3)&3]){if(e===s.rot||(s.sides&&s.sides.has(e)))continue;   /* free outputs: front + both sides, minus the trunk's own exit */const x=s.c%W+DIR[e][0],y=((s.c/W)|0)+DIR[e][1];if(x<0||y<0||x>=W||y>=G.H)continue;const c=y*W+x;if(!can(c))continue;st0.push({c,a:e,g:s.kind===2?0:.5,s,e})}
       }
-      P.forEach(p=>{if(spare(p)<(p.kind==="m"?2:1)||(P.length>1&&p.kind!=="src"&&p.kind!=="bay"))return;   /* a machine keeps a port for its inputs; a container or miner has none */freePorts(p).forEach(o=>st0.push({c:o.c,a:pcbDir(o.q.nx,o.q.ny),g:1.5,o,p}))});   // or its own belt from another port of a producer (a source container has 8; a machine shares its output over its belts)
+      P.forEach(p=>{if(spare(p)<(p.kind==="m"?2:1)||(P.length>1&&p.kind!=="src"&&p.kind!=="bay")||(p.kind==="m"&&p.item===g.item&&Q.includes(p)))return;   /* a growth machine shares its output evenly over its belts: its loop must go through a priority splitter */   /* a machine keeps a port for its inputs; a container or miner has none */freePorts(p).forEach(o=>st0.push({c:o.c,a:pcbDir(o.q.nx,o.q.ny),g:1.5,o,p}))});   // or its own belt from another port of a producer (a source container has 8; a machine shares its output over its belts)
       if(!st0.length)return"no room to split "+plnNm(g.item)+" (merges reach the end of the trunk)";
       const r=search(st0,consGoal(I,cp),bbox([I]));
       if(!r)return"no path "+plnNm(g.item)+" to "+lab(def(I.cls));
       if(r.start.p)claimPort(r.start.p,r.start.o.q,r.start.o.c);
-      else{const s=r.start.s;if(s.kind===1){piece[s.c]=2;s.kind=2;s.sides=new Set();if(LOG)LOG.c.push(-1-s.c)}s.sides.add(r.start.e)}
+      else{const s=r.start.s;if(s.trunk&&s.zone<sMin)sMin=s.zone;if(s.kind===1){piece[s.c]=2;s.kind=2;s.sr=s.arr;s.sides=new Set();if(LOG)LOG.c.push(-1-s.c)}s.sides.add(r.start.e);if(I.kind==="m"&&I.item===g.item)s.prio=r.start.e}   /* growth machine fed back: that output has priority */
       claimPort(I,r.info.q,r.path[r.path.length-1].c,g.item);
       lay(r.path,r.info.r,g,Infinity).forEach(b=>T.set(b.c,{...b,branch:true,end:b.pi===0||b.pi===r.path.length-1}));
     }
+    return null};
+    // order: merges first (splits downstream of the last merge); odd retries: splits first, then merges upstream of the first split (fits when producers sit near the trunk's end)
+    const e1=k&1?doSplits()||doMerges():doMerges()||doSplits();if(e1)return e1;
+    // growth loop (the net's item is an input of its own machine): every splitter gives the output towards the growth machine priority, so the loop
+    // keeps its share and only the surplus goes downstream (an even split starved it: Enzyme 20 of 30/min)
+    if(c0.kind==="m"&&c0.item===g.item)T.forEach(s=>{if(s.kind===2&&s.trunk&&s.prio==null)s.prio=s.rot});
     g.T=T;return null;
   }
   return{routeGroup,piece,rotA,grp,used,hist,reset:()=>{piece.fill(0);rotA.fill(0);claim.fill(0);grp.fill(0);used.clear();fed.clear()},cells:g=>[...g.T.keys()]};
@@ -305,10 +315,12 @@ function pcbRun(R,L,mk,opts){
     const groups=nt.nets.flatMap(N=>pcbGroups(N,MKS[netT(N)][1]).map(g=>{g.mk=tierOf(Math.max(g.prods.reduce((a,p)=>a+p.amt,0),g.cons.reduce((a,q)=>a+q.amt,0)));if(N.seed&&g.cons.some(q=>q.I.kind==="m"&&q.I.item===N.item))g.prods.push({I:N.seed,amt:0});return g}));groups.forEach((g,i)=>{g.id=i});
     const hp=g=>{const a=[...g.prods,...g.cons].map(q=>q.I);return Math.max(...a.map(I=>I.x))-Math.min(...a.map(I=>I.x))+Math.max(...a.map(I=>I.y))-Math.min(...a.map(I=>I.y))};
     let order=groups.slice().sort((a,b)=>hp(a)-hp(b)),RT=pcbRouter(G,nt.inst,pl.own,mk),fail=null;
+    let prevBad=1e9,stall=0;
     for(let pass=0;pass<8;pass++){
       RT.reset();fail=null;const bad=[];
       for(const g of order){const e=RT.routeGroup(g,rnd);if(e){bad.push(g);fail=fail||e}}
       if(!bad.length)break;
+      if(bad.length>=prevBad){if(++stall>=2)break}else stall=0;prevBad=bad.length;   // rip-up and reroute stopped helping: next layout
       groups.forEach(g=>{if(g.T&&!bad.includes(g))g.T.forEach((s,c)=>{RT.hist[c]+=.6})});   // congestion history on the cells the good nets took
       order=bad.concat(order.filter(g=>!bad.includes(g)));groups.forEach(g=>{g.T=null});
     }
@@ -327,7 +339,8 @@ function pcbOut(G,nt,groups,RT,mk,st){
     if(I.kind==="m")m.rec=I.rec;else if(I.kind==="src")m.ct=[{item:I.item,n:0,inf:true}];else if(I.kind==="seed")m.ct=[{item:I.item,n:I.n,inf:false}];else m.ct=[];m.role=I.kind;ms.push(m)});
   let nb=0,ns=0,nu=0;
   groups.forEach(g=>{const ug=[];g.T.forEach(s=>{const x=X(s.c),y=Y(s.c);
-    const t=g.mk==null?mk:g.mk;if(s.kind===2){ns++;const sides=s.sides||new Set();ms.push({cls:PCB.spl[t],x,y,rot:s.rot,off:off(PCB.spl[t],x,y,s.rot,p=>p.dir==="in"||(p.nx===DIR[s.rot][0]&&p.ny===DIR[s.rot][1])||[...sides].some(e=>p.nx===DIR[e][0]&&p.ny===DIR[e][1]))});return}
+    const t=g.mk==null?mk:g.mk;if(s.kind===2){ns++;const sides=s.sides||new Set(),sr=s.sr==null?s.rot:s.sr;const sp={cls:PCB.spl[t],x,y,rot:sr,id:-1};if(s.prio!=null){const q=portsOf(sp).find(p=>p.dir==="out"&&p.nx===DIR[s.prio][0]&&p.ny===DIR[s.prio][1]);if(q)s.pr=[prIdx(sp,q),-1]}
+    ms.push({cls:PCB.spl[t],x,y,rot:sr,...(s.pr?{pr:s.pr}:{}),off:off(PCB.spl[t],x,y,sr,p=>p.dir==="in"||(p.nx===DIR[s.rot][0]&&p.ny===DIR[s.rot][1])||[...sides].some(e=>p.nx===DIR[e][0]&&p.ny===DIR[e][1]))});return}
     if(s.kind===3||s.kind===4){nu++;const m={cls:PCB.ug[t],x,y,rot:s.rot,ug:s.kind};ms.push(m);ug.push({m,s});return}
     nb++;ms.push({cls:PCB.belt[t],x,y,rot:s.rot})});
     // pair ug entrance -> the next exit along its direction in the same path
